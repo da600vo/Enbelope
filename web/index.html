@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sobre Belo</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>✉️ Sobre Belo <span class="demo-tag">DEMO · datos simulados</span></h1>
+    <div id="usuario-box" class="row"></div>
+  </header>
+
+  <!-- RF1: registro / login -->
+  <section id="vista-login" hidden>
+    <div class="card" style="max-width:440px;margin:0 auto">
+      <h2>Entra o crea tu cuenta</h2>
+      <p class="muted small">Las cuentas nuevas arrancan con <b>USD 100</b> simulados.
+        Tip: cada pestaña es una persona distinta, así puedes probar con varios usuarios.</p>
+      <div id="login"></div>
+    </div>
+  </section>
+
+  <section id="vista-app" hidden>
+    <div class="grid">
+      <div>
+        <!-- Saldo -->
+        <div class="card">
+          <div class="row"><span class="muted">Tu saldo en dólares digitales</span>
+            <select id="moneda-ver" style="width:auto"></select></div>
+          <div class="saldo" id="saldo">—</div>
+          <div class="muted" id="saldo-local"></div>
+          <details class="small" style="margin-top:8px"><summary>Ver en todas las monedas</summary>
+            <table id="saldo-tabla"></table></details>
+        </div>
+
+        <!-- RF2 / RF4: crear sobre -->
+        <div class="card">
+          <h2>Crear sobre</h2>
+          <form id="f-crear" class="stack">
+            <div class="segmented">
+              <label><input type="radio" name="tipo" value="simple" checked> ✉️ Sobre simple</label>
+              <label><input type="radio" name="tipo" value="vaca"> 🐄 Vaca</label>
+            </div>
+            <p class="muted small" id="tipo-ayuda"></p>
+            <label>Título <input name="titulo" maxlength="80" placeholder="Para mamá 💐"></label>
+            <label>Mensaje (opcional) <textarea name="mensaje" maxlength="280" rows="2" placeholder="Feliz cumpleaños, ma"></textarea></label>
+            <label id="lbl-monto">Monto (USD) <input name="monto" type="number" min="0" step="0.01" value="20"></label>
+            <div class="muted small" id="monto-local"></div>
+            <label id="lbl-meta" hidden>Meta de la vaca (USD) <input name="meta" type="number" min="0.01" step="0.01" value="150"></label>
+            <label>Documento de quien recibe (opcional)
+              <input name="destinatario" maxlength="32" placeholder="Si lo pones, solo esa persona puede reclamarlo">
+            </label>
+            <label>Vence en
+              <select name="vence">
+                <option value="2">⚡ DEMO 2 minutos</option>
+                <option value="10">10 minutos</option>
+                <option value="60">1 hora</option>
+                <option value="1440" selected>24 horas</option>
+                <option value="10080">7 días</option>
+              </select>
+            </label>
+            <p class="error" id="crear-error" hidden></p>
+            <button>Crear y generar link</button>
+          </form>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="row"><h2>Mis sobres</h2><span class="muted small live">se actualiza solo</span></div>
+          <div id="sobres"><p class="muted">Todavía no creaste sobres.</p></div>
+        </div>
+        <div class="grid" style="grid-template-columns:1fr 1fr">
+          <div class="card"><h2>Notificaciones</h2><ul class="list" id="notis"></ul></div>
+          <div class="card"><h2>Movimientos</h2><ul class="list" id="movs"></ul></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="/static/config.js"></script>
+<script src="/static/common.js"></script>
+<script src="/static/dashboard.js"></script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aportar a la vaca</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<main class="narrow">
+  <header class="top"><h1>🐄 Vaca Belo</h1><span class="demo-tag">DEMO · pagos simulados</span></header>
+
+  <div class="card" id="vaca"><p class="muted">Cargando la vaca…</p></div>
+
+  <div class="card">
+    <div class="tabs">
+      <button class="active" data-tab="aportar">Aportar</button>
+      <button data-tab="conversor">¿Cuántos dólares pongo?</button>
+    </div>
+
+    <!-- RF5: aporte sin cuenta Belo, por riel local simulado -->
+    <section id="tab-aportar">
+      <div id="cerrada" hidden></div>
+      <form id="f-aporte" class="stack">
+        <p class="small muted" style="margin:0">No necesitas cuenta Belo. Pagas en tu moneda y por tu medio de siempre;
+          la vaca lo guarda en dólares digitales (USDT).</p>
+        <label>Tu nombre <input name="nombre" required maxlength="80" placeholder="Para que sepan que fuiste tú"></label>
+        <div class="row" style="flex-wrap:nowrap">
+          <label style="flex:1">Moneda <select name="moneda"></select></label>
+          <label style="flex:1">Medio de pago <select name="metodo"></select></label>
+        </div>
+        <label>Monto en tu moneda <input name="monto" type="number" min="0" step="any" required></label>
+        <div class="preview" id="preview"></div>
+        <button id="btn-pagar">Pagar</button>
+      </form>
+    </section>
+
+    <!-- Conversor: cuántos USDT equivalen a lo que pongo en mi moneda -->
+    <section id="tab-conversor" hidden>
+      <div class="row" style="flex-wrap:nowrap">
+        <label style="flex:2">Monto <input id="c-monto" type="number" min="0" step="any" value="100000"></label>
+        <label style="flex:1">Moneda <select id="c-moneda"></select></label>
+      </div>
+      <div class="preview" style="margin-top:10px">
+        <div class="muted small live">Tasas simuladas en vivo</div>
+        <div class="usdt" id="c-usdt">—</div>
+        <div class="muted small" id="c-tasa"></div>
+      </div>
+      <table id="c-tabla" style="margin-top:10px"></table>
+    </section>
+  </div>
+</main>
+<script src="/static/config.js"></script>
+<script src="/static/common.js"></script>
+<script src="/static/aportar.js"></script>
+</body>
+</html>

@@ -1,21 +1,10 @@
-// /a/{token}: aporte multimoneda a una vaca. Funciona dentro del simulador (?actor=valentina&embed=1)
-// y suelta (link compartido o QR escaneado con un celular real).
+// /a/{token}: aporte a un fondo o sobre entre varios, en la moneda de cada persona. Funciona dentro del simulador
+// (?actor=valentina&embed=1) y suelto (link compartido o QR escaneado con un celular real).
 
 const TOKEN = location.pathname.split("/").filter(Boolean).pop();
 const A = {
-  sobre: null,
-  perfil: null, // perfil demo cuando vive dentro del simulador
-  riel: null,
-  modo: "USD_EXACTO",
-  monto: null,
-  nombre: "",
-  identificador: "",
-  cot: null,
-  recibo: null,
-  tokBelo: null, // sesión Belo para pagar con $belotag fuera del simulador
-  login: null,
-  error: "",
-  enviando: false,
+  sobre: null, perfil: null, moneda: null, monto: null, nombre: "", identificador: "", cot: null, cotHasta: 0, recibo: null,
+  tokBelo: null, login: null, error: "", enviando: false, mas: false, hablando: false,
 };
 const raiz = document.getElementById("raiz");
 
@@ -23,21 +12,24 @@ document.body.classList.remove("tema-web");
 document.body.classList.add(`tema-${ACTOR || "web"}`);
 if (EMBEBIDO) document.body.classList.add("embebido");
 
-const iniciales = (n) => (n || "?").split(" ").filter(Boolean).slice(0, 2).map((x) => x[0]).join("").toUpperCase();
-const avatarNombre = (n) => `<span class="avatar" style="--av:#6b7280;width:34px;height:34px;font-size:13px">${esc(iniciales(n))}</span>`;
+const rielActual = () => RIEL_POR_MONEDA[A.moneda];
+const tuParte = () => (A.sobre?.participantes || []).find((p) => ACTOR && p.slug === ACTOR) || null;
+const pendienteTuParte = () => { const p = tuParte(); return p && p.cuota_usd != null ? Math.max(0, Math.round((p.cuota_usd - p.aportado_usd) * 100) / 100) : null; };
+const todasMonedas = () => [...MONEDAS_UI, ...MAS_MONEDAS];
+const nombreMoneda = (c) => todasMonedas().find((m) => m.codigo === c)?.nombre || c;
 
-function rielesPermitidos() {
+// Cada persona demo solo tiene saldo en su propia moneda. Quien llega por un link suelto puede probar cualquier medio simulado.
+function monedaPermitida(c) {
   const p = A.perfil;
-  return { PIX: !p || p.moneda_local === "BRL", BRE_B: !p || p.moneda_local === "COP", BELOTAG: !p || p.tiene_cuenta_belo };
+  if (!p) return c !== "USD" || !!A.tokBelo;
+  if (c === "USD") return !!p.tiene_cuenta_belo;
+  return p.moneda_local === c && !(p.tiene_cuenta_belo && p.riel_preferido === "BELOTAG");
 }
-
-function rielInicial() {
+function motivoBloqueo(c) {
   const p = A.perfil;
-  if (!p) return "BRE_B";
-  if (p.tiene_cuenta_belo && p.riel_preferido === "BELOTAG") return "BELOTAG";
-  if (p.moneda_local === "BRL") return "PIX";
-  if (p.moneda_local === "COP") return "BRE_B";
-  return "BELOTAG";
+  if (!p) return c === "USD" ? "Entra con tu cuenta Belo" : "";
+  if (c === "USD") return "Necesitas una cuenta Belo";
+  return p.tiene_cuenta_belo && p.riel_preferido === "BELOTAG" ? "Tu saldo está en dólares" : `Tu billetera es en ${nombreMoneda(p.moneda_local).toLowerCase()}`;
 }
 
 async function cargar() {
@@ -45,12 +37,13 @@ async function cargar() {
     if (ACTOR) A.perfil = await perfilDemo(ACTOR);
     A.tokBelo = Sesion.get("belo");
     A.sobre = await api(`/sobres/${TOKEN}`);
-    if (!A.riel) {
-      A.riel = rielInicial();
-      A.nombre = A.perfil?.nombre || "";
-      A.identificador = A.riel === "BELOTAG" ? A.perfil?.belotag || "" : A.perfil?.identificador_riel || "";
+    if (!A.moneda) {
+      const p = A.perfil;
+      A.moneda = p ? (p.tiene_cuenta_belo && p.riel_preferido === "BELOTAG" ? "USD" : p.moneda_local) : "COP";
+      A.nombre = p?.nombre || "";
+      A.identificador = A.moneda === "USD" ? p?.belotag || "" : p?.identificador_riel || "";
     }
-    if (A.monto === null) A.monto = A.sobre.monto_sugerido_usd || A.sobre.faltante_usd;
+    if (A.monto === null) A.monto = pendienteTuParte() ?? (A.sobre.reparto === "ABIERTO" ? Math.min(A.sobre.faltante_usd, 20) : A.sobre.monto_sugerido_usd || A.sobre.faltante_usd);
     pintar();
     cotizar();
   } catch (e) {
@@ -58,97 +51,125 @@ async function cargar() {
   }
 }
 
+function etiquetaTipo(s) {
+  if (s.destino_fondos === "BOVEDA_RECEPTOR") return "un sobre entre varios";
+  return s.tipo_reunion === "DIVIDIR" ? "dividir una cuenta" : "un fondo";
+}
+
+function bannerParte() {
+  const s = A.sobre, p = tuParte();
+  const mon = A.perfil?.moneda_local;
+  const loc = (usd) => (mon && mon !== "USD" ? ` <span class="chico" style="color:var(--t-muted)">≈ ${fmtLocal(aLocal(usd, mon), mon)}</span>` : "");
+  if (p && p.cuota_usd != null) {
+    const pend = pendienteTuParte();
+    if (pend <= 0) return `<div class="tu-parte"><b>Tu parte ya está paga</b><span class="chico">Gracias. Los demás todavía están poniendo la suya.</span></div>`;
+    return `<div class="tu-parte"><span class="chico">Te toca</span><b>${fmtUSD(pend)} USD₮${loc(pend)}</b><span class="chico">${pct(p.porcentaje || 0)} del total · el fondo es de ${fmtUSD(s.meta_usd)}</span></div>`;
+  }
+  if (s.reparto === "ABIERTO") {
+    return `<div class="tu-parte"><span class="chico">Aporte abierto</span><b>Pon lo que quieras</b><span class="chico">Van ${fmtUSD(s.total_recaudado_usd)} de ${fmtUSD(s.meta_usd)} (${pct(s.porcentaje_reunido)}). Faltan ${fmtUSD(s.faltante_usd)}.</span></div>`;
+  }
+  return "";
+}
+
 function pintar() {
   const s = A.sobre;
   const abierta = s.estado === "FONDEANDO";
-  const vence = abierta
-    ? `Vence el ${fmtDia(s.vence_fondeo_en)} (en ${fmtDuracion(s.segundos_para_vencer_fondeo)})`
-    : s.estado === "DEVUELTO_TOTAL" ? `Venció el ${fmtDia(s.vence_fondeo_en)}` : "";
-  const mon = A.perfil?.moneda_local === "BRL" ? "BRL" : "COP";
+  const vence = abierta ? `Vence el ${fmtDia(s.vence_fondeo_en)} (en ${fmtDuracion(s.segundos_para_vencer_fondeo)})` : s.estado === "DEVUELTO_TOTAL" ? `Venció el ${fmtDia(s.vence_fondeo_en)}` : "";
   const cabecera = `
     <div class="tarjeta">
-      <div class="chico" style="color:var(--t-muted)">${esc(s.creador.nombre)} te invitó a una vaca</div>
-      <div class="titulo-pag">${esc(s.titulo || "Vaca")}</div>
+      <div class="chico" style="color:var(--t-muted)">${esc(s.creador.nombre)} te invita a ${etiquetaTipo(s)}</div>
+      <div class="titulo-pag">${esc(s.titulo || "Fondo")}</div>
+      ${s.origen_gasto ? `<div class="chico" style="color:var(--t-muted)">Gasto: ${esc(s.origen_gasto)}${s.monto_gasto_usd ? ` · ${fmtUSD(s.monto_gasto_usd)} en total` : ""}</div>` : ""}
       ${s.mensaje ? `<div class="chico" style="margin-top:2px">“${esc(s.mensaje)}”</div>` : ""}
       <div style="margin-top:12px">${progreso(s.total_recaudado_usd, s.meta_usd)}</div>
-      <div class="fila entre" style="margin-top:6px"><span><b>${fmtUSD(s.total_recaudado_usd)}</b> <span class="chico" style="color:var(--t-muted)">de ${fmtUSD(s.meta_usd)} USD₮</span></span>
+      <div class="fila entre" style="margin-top:6px"><span><b>${fmtUSD(s.total_recaudado_usd)}</b> <span class="chico" style="color:var(--t-muted)">de ${fmtUSD(s.meta_usd)} USD₮ · ${pct(s.porcentaje_reunido)}</span></span>
         ${abierta ? `<span class="chico" style="color:var(--t-muted)">Faltan ${fmtUSD(s.faltante_usd)}</span>` : ""}</div>
-      ${abierta ? `<div class="chico" style="color:var(--t-muted);margin-top:2px">Aprox. ${fmtLocal(aLocal(s.faltante_usd, mon), mon)}</div>` : ""}
       ${vence ? `<div class="fila chico" style="margin-top:10px;color:var(--t-muted)">${ico("calendar", "mini")}<span>${esc(vence)}</span></div>` : ""}
     </div>`;
   let cuerpo;
   if (A.recibo) cuerpo = htmlRecibo();
   else if (!abierta) cuerpo = htmlCerrada();
-  else cuerpo = htmlFormulario();
-  const aportes = (s.aportes || []).length
-    ? `<div class="tarjeta"><b class="chico" style="color:var(--t-muted);font-weight:500">Quiénes han aportado</b><ul class="aportes-pag">${s.aportes.map((a) => {
-        const detalle = a.es_host ? "Puso al crear la vaca" : a.riel === "BELOTAG" ? "Con $belotag, sin comisión" : `${fmtLocal(a.monto_local_pagado, a.moneda_origen)} por ${RIELES[a.riel].nombre} · comisión ${fmtUSD(a.spread_usd)}`;
-        return `<li>${avatarNombre(a.es_host ? s.creador.nombre : a.nombre_pagador)}<div><span>${esc(a.es_host ? s.creador.nombre : a.nombre_pagador)}</span><small>${esc(detalle)}</small></div><b>${fmtUSD(a.monto_neto_usd)}</b></li>`;
-      }).join("")}</ul></div>`
-    : "";
-  raiz.innerHTML = `<div class="seccion">${cabecera}${cuerpo}${aportes}</div>`;
+  else cuerpo = bannerParte() + htmlFormulario();
+  raiz.innerHTML = `<div class="seccion">${cabecera}${cuerpo}${htmlQuienes()}</div>`;
   conectar();
+}
+
+function htmlQuienes() {
+  const s = A.sobre;
+  const partes = s.participantes || [];
+  const aportes = (s.aportes || []).filter((a) => !a.es_host);
+  const host = (s.aportes || []).find((a) => a.es_host);
+  if (!partes.length && !aportes.length && !host) return "";
+  const filas = [];
+  if (host) filas.push(`<li>${avatarNombre(s.creador.nombre, 34)}<div><span>${esc(s.creador.nombre)}</span><small>Puso al crear</small></div><b>${fmtUSD(host.monto_neto_usd)}</b></li>`);
+  for (const a of aportes) {
+    const detalle = a.riel === "BELOTAG" ? "Con $belotag, sin comisión" : `${fmtLocal(a.monto_local_pagado, a.moneda_origen)} · costo de cambio ${fmtUSD(a.spread_usd)}`;
+    filas.push(`<li>${avatarNombre(a.nombre_pagador, 34)}<div><span>${esc(a.nombre_pagador)}</span><small>${esc(detalle)}</small></div><b>${fmtUSD(a.monto_neto_usd)}${a.reembolsado_usd > 0 ? `<small>Devuelto ${fmtUSD(a.reembolsado_usd)}</small>` : ""}</b></li>`);
+  }
+  const pendientes = partes.filter((p) => p.aportado_usd <= 0).map((p) => `<li>${p.slug ? avatar(p.slug, 34) : avatarNombre(p.nombre, 34)}<div><span>${esc(p.nombre)}</span><small>Pendiente${p.cuota_usd != null ? ` · le toca ${fmtUSD(p.cuota_usd)}` : ""}</small></div></li>`);
+  return `<div class="tarjeta"><b class="chico" style="color:var(--t-muted);font-weight:500">Quiénes participan</b><ul class="aportes-pag">${filas.join("")}${pendientes.join("")}</ul></div>`;
 }
 
 function htmlCerrada() {
   const s = A.sobre;
   const primero = esc(s.creador.nombre.split(" ")[0]);
   const txt = {
-    LIQUIDADO: `La vaca se completó. ${primero} ya recibió ${fmtUSD(s.boveda.total_liquidado_host_usd)}.`,
-    ACTIVO: `La vaca se completó. El dinero ya está guardado para ${esc(s.destinatario_nombre || "su destinatario")}.`,
-    FINALIZADO: "Esta vaca ya terminó.",
-    DEVUELTO_TOTAL: `La vaca venció el ${fmtDia(s.vence_fondeo_en)} sin llegar a la meta. Lo que se juntó volvió a ${primero}. Ya no se puede aportar.`,
-  }[s.estado] || "Esta vaca ya no recibe aportes.";
+    LIQUIDADO: `Completo. ${primero} ya recibió ${fmtUSD(s.boveda.total_liquidado_host_usd)}.`,
+    ACTIVO: `Completo. El dinero ya está guardado para ${esc(s.destinatario_nombre || "quien lo recibe")}.`,
+    FINALIZADO: "Esto ya terminó.",
+    DEVUELTO_TOTAL: `Se canceló o venció sin llegar a la meta. A cada persona se le devolvió lo que puso. Ya no se puede aportar.`,
+  }[s.estado] || "Esto ya no recibe aportes.";
   return `<div class="aviso ${s.estado === "DEVUELTO_TOTAL" ? "alerta" : "ok"}">${txt}</div>`;
 }
 
+function htmlMoneda(m) {
+  const ok = monedaPermitida(m.codigo);
+  const act = A.moneda === m.codigo;
+  const rail = RIELES[RIEL_POR_MONEDA[m.codigo]];
+  const sub = ok ? (m.codigo === "USD" ? "Dólares digitales, sin comisión" : `${rail.nombre}${rail.sub.includes("simulado") ? " (simulado)" : ""}`) : motivoBloqueo(m.codigo);
+  return `<button type="button" class="moneda-fila ${act ? "activo" : ""}" data-moneda="${m.codigo}" ${ok ? "" : "disabled"}>${bandera(m.pais, 34)}<span><b>${m.nombre}</b><small>${esc(sub)}</small></span><span class="marca-sel">${act ? ico("check") : ""}</span></button>`;
+}
+
 function htmlFormulario() {
-  const ok = rielesPermitidos();
   const p = A.perfil;
-  const op = (riel, titulo, sub) => `
-    <button type="button" class="opcion-riel ${A.riel === riel ? "activo" : ""}" data-riel="${riel}" ${ok[riel] ? "" : "disabled"}>
-      ${marcaRiel(RIELES[riel].marca)}<span><b>${titulo}</b><small>${sub}</small></span></button>`;
-  const moneda = RIELES[A.riel].moneda;
+  const fijo = pendienteTuParte();
+  const necesitaLogin = A.moneda === "USD" && !p && !A.tokBelo;
   const saldoTxt = p
-    ? A.riel === "BELOTAG"
-      ? `Tu saldo en Belo: <b>${fmtUSDT(p.saldo_usd)}</b>`
-      : `Tu ${A.riel === "PIX" ? "banco" : "billetera Bre-B"}: <b>${fmtLocal(p.saldo_local, p.moneda_local)}</b>`
+    ? A.moneda === "USD" ? `Tu saldo en Belo: <b>${fmtUSDT(p.saldo_usd)}</b>` : `Tu billetera: <b>${fmtLocal(p.saldo_local, p.moneda_local)}</b>`
     : "";
-  const necesitaLogin = A.riel === "BELOTAG" && !p && !A.tokBelo;
+  const abierto = A.sobre.reparto === "ABIERTO";
+  const nuevoPct = abierto && Number(A.monto) > 0 && A.sobre.meta_usd ? Math.min(100, ((A.sobre.total_recaudado_usd + Number(A.monto)) / A.sobre.meta_usd) * 100) : null;
   return `
   <form class="tarjeta" id="form-aporte" autocomplete="off">
-    <h3>Cómo vas a pagar</h3>
-    <div class="opciones-riel" style="margin-top:8px">
-      ${op("PIX", "Pix", "Pagas en reales. Comisión de cambio 0,8 %")}
-      ${op("BRE_B", "Llave Bre-B", "Pagas en pesos colombianos. Comisión de cambio 0,8 %")}
-      ${op("BELOTAG", "Mi $belotag", "Pagas en dólares digitales. Sin comisión")}
+    <h3>Pagar en</h3>
+    <div class="lista-moneda" style="margin-top:8px">
+      ${MONEDAS_UI.map(htmlMoneda).join("")}
+      ${A.mas ? MAS_MONEDAS.map(htmlMoneda).join("") : ""}
     </div>
-    ${p && !ok.BELOTAG ? `<div class="chico" style="margin-top:8px;color:var(--t-muted)">Para pagar con $belotag necesitas una cuenta Belo. La puedes crear gratis después de aportar.</div>` : ""}
-    <div class="etiqueta" style="margin:16px 0 6px">Cuánto</div>
-    ${A.riel !== "BELOTAG" ? `<div class="chips" style="margin-bottom:8px">
-      <button type="button" class="chip ${A.modo === "USD_EXACTO" ? "activo" : ""}" data-modo="USD_EXACTO">Dólares exactos para la vaca</button>
-      <button type="button" class="chip ${A.modo === "MONEDA_LOCAL" ? "activo" : ""}" data-modo="MONEDA_LOCAL">En mi moneda (${moneda})</button></div>` : ""}
-    <label class="campo">${A.modo === "MONEDA_LOCAL" && A.riel !== "BELOTAG" ? `Monto en ${moneda}` : "USD₮ que llegan a la vaca"}
-      <input id="monto" type="number" min="0.01" step="0.01" value="${A.monto ?? ""}"></label>
+    <button type="button" class="mas-monedas" id="btn-mas">${A.mas ? "Menos monedas" : "Más monedas"} ${ico("chevDown", "mini")}</button>
+    <div class="etiqueta" style="margin:10px 0 6px">${fijo != null ? "Tu parte" : "Cuánto llega al fondo"}</div>
+    ${fijo != null
+      ? `<div class="mediano">${fmtUSD(fijo)} <span class="chico" style="color:var(--t-muted)">USD₮</span></div>`
+      : `<label class="campo">USD₮ que llegan<input id="monto" type="number" min="0.01" step="0.01" value="${A.monto ?? ""}"></label>
+         ${nuevoPct != null ? `<div class="chico" style="color:var(--t-muted);margin-top:6px">Con tu aporte el fondo pasa a ${pct(nuevoPct)} de la meta.</div>` : ""}`}
     <div id="ruta" style="margin-top:12px"></div>
     ${saldoTxt ? `<div class="chico" style="margin-top:8px;color:var(--t-muted)">${saldoTxt}</div>` : ""}
     ${!p ? `
       <div class="fila" style="margin-top:12px;align-items:flex-start">
         <label class="campo" style="flex:1">Tu nombre<input id="nombre" maxlength="80" value="${esc(A.nombre)}" placeholder="Como te conocen"></label>
-        ${A.riel !== "BELOTAG" ? `<label class="campo" style="flex:1">${A.riel === "PIX" ? "Tu clave Pix" : "Tu llave Bre-B"}<input id="ident" maxlength="64" value="${esc(A.identificador)}" placeholder="${A.riel === "PIX" ? "CPF o celular" : "@llave o celular"}"></label>` : ""}
+        ${A.moneda !== "USD" ? `<label class="campo" style="flex:1">Tu cuenta de origen<input id="ident" maxlength="64" value="${esc(A.identificador)}" placeholder="Llave, clave o cuenta"></label>` : ""}
       </div>` : ""}
     ${necesitaLogin ? htmlLoginBelo() : ""}
     ${A.error ? `<p class="error" style="margin-top:10px">${esc(A.error)}</p>` : ""}
-    ${necesitaLogin ? "" : `<button class="btn bloque grande-btn" id="btn-pagar" style="margin-top:14px" ${A.enviando ? "disabled" : ""}>${textoBotonPagar()}</button>`}
-    <p class="chico" style="margin:10px 0 0;text-align:center;color:var(--t-muted)">Pago simulado. Tasas de demostración: 1 USD₮ = 4.150 COP = 5,80 BRL.</p>
+    ${necesitaLogin ? "" : `<button class="btn bloque grande-btn" id="btn-pagar" style="margin-top:14px" ${A.enviando || !A.cot ? "disabled" : ""}>${textoBotonPagar()}</button>`}
+    <p class="chico" style="margin:10px 0 0;text-align:center;color:var(--t-muted)">Pago simulado. El precio queda fijo 15 minutos.</p>
   </form>`;
 }
 
 function textoBotonPagar() {
   const c = A.cot;
   if (!c) return "Pagar";
-  if (A.riel === "BELOTAG") return `Pagar ${fmtUSD(c.monto_neto_usd)}`;
-  return `Pagar ${fmtLocal(c.monto_local_pagado, c.moneda_origen)}`;
+  return A.moneda === "USD" ? `Pagar ${fmtUSD(c.monto_neto_usd)}` : `Pagar ${fmtLocal(c.monto_local_pagado, c.moneda_origen)}`;
 }
 
 function htmlLoginBelo() {
@@ -163,55 +184,66 @@ function htmlLoginBelo() {
     <button type="button" class="btn chico" id="btn-login-verificar">Entrar</button></div></div>`;
 }
 
-// Resumen de costos: qué pagas, cuánto se descuenta por cambio de moneda y cuánto llega.
+// Costos a la vista: qué pagas, cuánto cuesta el cambio y cuánto llega. El precio queda fijo con cuenta regresiva.
 function resumenAporte(c) {
   if (!c) return `<div class="aviso info chico">Escribe un monto para ver el costo.</div>`;
-  if (A.riel === "BELOTAG") {
+  const cuenta = `<div class="sesion-barra" style="margin:10px 0 0"><span>Precio fijo por</span><b id="cuenta-atras">${mmss(Math.max(0, Math.round((A.cotHasta - Date.now()) / 1000)))}</b></div>`;
+  const explicacion = c.explicacion ? `<div class="explicacion" style="margin-top:10px"><p>${esc(c.explicacion)}</p><button type="button" class="btn-icono suave" id="btn-escuchar" aria-label="Escuchar">${ico("speaker")}</button></div>` : "";
+  if (A.moneda === "USD") {
     return `<div class="resumen">
       <div class="linea neg"><span>Pagas desde tu cuenta Belo</span><b>${fmtUSD(c.monto_neto_usd)}</b></div>
-      <div class="linea"><span>Comisión</span><b>$0.00</b></div>
-      <div class="linea pos"><span>Llega a la vaca (se guarda en USD₮)</span><b>${fmtUSD(c.monto_neto_usd)}</b></div></div>`;
+      <div class="linea"><span>Costo de cambio</span><b>$0.00</b></div>
+      <div class="linea pos"><span>Llega al fondo</span><b>${fmtUSD(c.monto_neto_usd)} USD₮</b></div></div>${explicacion}`;
   }
+  const porc = c.usd_bruto > 0 ? (c.spread_usd / c.usd_bruto) * 100 : 0;
   return `<div class="resumen">
-    <div class="linea neg"><span>Pagas por ${RIELES[A.riel].nombre}</span><b>${fmtLocal(c.monto_local_pagado, c.moneda_origen)}</b></div>
+    <div class="linea neg"><span>Pagas</span><b>${fmtLocal(c.monto_local_pagado, c.moneda_origen)}</b></div>
+    <div class="linea"><span>Precio de 1 USD₮</span><b>${fmtLocal(c.tasa_aplicada, c.moneda_origen)}</b></div>
     <div class="linea"><span>Equivale a</span><b>${fmtUSD(c.usd_bruto)} USD₮</b></div>
-    <div class="linea aviso-fila"><span>Comisión de cambio (0,8 %)</span><b>-${fmtUSD(c.spread_usd)}</b></div>
-    <div class="linea pos"><span>Llega a la vaca (se guarda en USD₮)</span><b>${fmtUSD(c.monto_neto_usd)}</b></div></div>`;
+    <div class="linea aviso-fila"><span>Costo de cambio (${pct(Math.round(porc * 10) / 10)})</span><b>−${fmtUSD(c.spread_usd)}</b></div>
+    <div class="linea pos"><span>Llega al fondo</span><b>${fmtUSD(c.monto_neto_usd)} USD₮</b></div></div>${cuenta}${explicacion}`;
 }
 
-let temporizador = null;
+let temporizador = null, reloj = null;
 function cotizar() {
   clearTimeout(temporizador);
   temporizador = setTimeout(async () => {
-    const monto = Number(A.monto);
+    const fijo = pendienteTuParte();
+    const monto = fijo != null ? fijo : Number(A.monto);
     const ruta = document.getElementById("ruta");
     if (!ruta) return;
     if (!monto || monto <= 0) { A.cot = null; ruta.innerHTML = resumenAporte(null); return; }
     try {
-      const modo = A.riel === "BELOTAG" ? "USD_EXACTO" : A.modo;
-      A.cot = await api(`/cotizar/aporte?riel=${A.riel}&modo_monto=${modo}&monto=${monto}`);
+      const destino = esc(A.sobre.destinatario_nombre || A.sobre.creador.nombre.split(" ")[0]);
+      A.cot = await api(`/cotizar/aporte?riel=${rielActual()}&modo_monto=USD_EXACTO&monto=${monto}&destino=${encodeURIComponent(destino)}`);
+      A.cotHasta = Date.now() + (A.cot.valida_seg || 900) * 1000;
       ruta.innerHTML = resumenAporte(A.cot);
       const btn = document.getElementById("btn-pagar");
-      if (btn) btn.textContent = textoBotonPagar();
+      if (btn) { btn.textContent = textoBotonPagar(); btn.disabled = A.enviando; }
+      const esc_ = document.getElementById("btn-escuchar");
+      if (esc_) esc_.onclick = () => hablar(A.cot.explicacion);
     } catch (e) { ruta.innerHTML = `<div class="aviso peligro chico">${esc(e.message)}</div>`; }
   }, 180);
 }
 
+function tic() {
+  const el = document.getElementById("cuenta-atras");
+  if (!el || !A.cot) return;
+  const resta = Math.round((A.cotHasta - Date.now()) / 1000);
+  if (resta <= 0) { cotizar(); return; }
+  el.textContent = mmss(resta);
+}
+reloj = setInterval(tic, 1000);
+
 function conectar() {
-  raiz.querySelectorAll("[data-riel]").forEach((b) => (b.onclick = () => {
-    A.riel = b.dataset.riel;
+  raiz.querySelectorAll("[data-moneda]").forEach((b) => (b.onclick = () => {
+    A.moneda = b.dataset.moneda;
     A.error = "";
-    if (A.riel === "BELOTAG") { A.modo = "USD_EXACTO"; A.identificador = A.perfil?.belotag || ""; }
-    else A.identificador = A.perfil?.identificador_riel || A.identificador;
-    if (A.modo === "MONEDA_LOCAL" && A.cot) A.monto = A.cot.monto_neto_usd;
+    A.identificador = A.moneda === "USD" ? A.perfil?.belotag || "" : A.perfil?.identificador_riel || A.identificador;
     pintar(); cotizar();
   }));
-  raiz.querySelectorAll("[data-modo]").forEach((b) => (b.onclick = () => {
-    const nuevo = b.dataset.modo;
-    if (nuevo !== A.modo && A.cot) A.monto = nuevo === "MONEDA_LOCAL" ? Math.round(A.cot.monto_local_pagado) : A.cot.monto_neto_usd;
-    A.modo = nuevo;
-    pintar(); cotizar();
-  }));
+  const mas = document.getElementById("btn-mas");
+  if (mas) mas.onclick = () => { A.mas = !A.mas; pintar(); cotizar(); };
   const m = document.getElementById("monto");
   if (m) m.oninput = () => { A.monto = m.value; cotizar(); };
   const n = document.getElementById("nombre");
@@ -252,14 +284,14 @@ async function verificarLogin() {
 
 async function pagar() {
   if (!A.cot) return;
+  if (Date.now() >= A.cotHasta) { await cotizar(); return; }
   A.enviando = true;
   A.error = "";
+  const fijo = pendienteTuParte();
   const body = {
-    riel: A.riel,
-    modo_monto: A.riel === "BELOTAG" ? "USD_EXACTO" : A.modo,
-    monto: Number(A.monto),
+    riel: rielActual(), modo_monto: "USD_EXACTO", monto: fijo != null ? fijo : Number(A.monto), cotizacion: A.cot.cotizacion,
     nombre_pagador: A.perfil?.nombre || A.nombre || null,
-    identificador_origen: A.riel === "BELOTAG" ? null : (A.identificador || null),
+    identificador_origen: A.moneda === "USD" ? null : (A.identificador || null),
   };
   if (ACTOR) body.actor_slug_demo = ACTOR;
   try {
@@ -268,7 +300,7 @@ async function pagar() {
     A.sobre = r.sobre;
     if (r.pagador) A.perfil = A.perfil ? { ...A.perfil, ...r.pagador } : null;
     const a = r.aporte;
-    const ruta = a.riel === "BELOTAG" ? `${a.identificador_origen}, sin comisión` : `${fmtLocal(a.monto_local_pagado, a.moneda_origen)} por ${RIELES[a.riel].nombre}`;
+    const ruta = a.riel === "BELOTAG" ? `${a.identificador_origen}, sin comisión` : `${fmtLocal(a.monto_local_pagado, a.moneda_origen)} por ${(RIELES[a.riel] || { nombre: a.riel }).nombre}`;
     avisarSimulador("aporte", { riel: a.riel, neto: a.monto_neto_usd, ruta });
   } catch (e) {
     A.error = e.message;
@@ -284,34 +316,33 @@ function sugerirBelotag(nombre, pais) {
 }
 
 function htmlRecibo() {
-  const r = A.recibo;
-  const a = r.aporte;
-  const s = A.sobre;
-  const conv = r.claim_belotag_token && !a.convirtio_a_belotag;
-  const pais = A.perfil?.pais_iso || (a.moneda_origen === "BRL" ? "BR" : "CO");
+  const r = A.recibo, a = r.aporte, s = A.sobre;
+  const conv = r.claim_belotag_token && !a.convirtio_a_belotag && !(A.perfil?.tiene_cuenta_belo);
+  const pais = A.perfil?.pais_iso || { BRL: "BR", ARS: "AR", EUR: "ES" }[a.moneda_origen] || "CO";
+  const rail = RIELES[a.riel] || { nombre: a.riel };
   return `
   <div class="recibo">
     <div class="fila entre" style="margin-bottom:6px"><b>Aporte enviado</b><span class="chico mono" style="color:var(--t-muted)">${esc(a.referencia)}</span></div>
     <div class="linea"><span>Pagaste</span><b>${a.riel === "BELOTAG" ? fmtUSDT(a.monto_neto_usd) : fmtLocal(a.monto_local_pagado, a.moneda_origen)}</b></div>
-    <div class="linea"><span>Con</span><b>${RIELES[a.riel].nombre}, ${esc(a.identificador_origen)}</b></div>
-    <div class="linea"><span>Comisión</span><b>${a.riel === "BELOTAG" ? "$0.00" : `${fmtUSD(a.spread_usd)} (0,8 %)`}</b></div>
-    <div class="linea"><span>Llegó a la vaca</span><b>${fmtUSDT(a.monto_neto_usd)}</b></div>
-    <div class="linea"><span>La vaca lleva</span><b>${fmtUSD(s.total_recaudado_usd)} de ${fmtUSD(s.meta_usd)}</b></div>
+    <div class="linea"><span>Con</span><b>${esc(rail.nombre)}, ${esc(a.identificador_origen || "")}</b></div>
+    <div class="linea"><span>Costo de cambio</span><b>${a.riel === "BELOTAG" ? "$0.00" : fmtUSD(a.spread_usd)}</b></div>
+    <div class="linea"><span>Llegó al fondo</span><b>${fmtUSDT(a.monto_neto_usd)}</b></div>
+    <div class="linea"><span>El fondo lleva</span><b>${fmtUSD(s.total_recaudado_usd)} de ${fmtUSD(s.meta_usd)}</b></div>
     ${r.pagador ? `<div class="linea"><span>Tu saldo ahora</span><b>${a.riel === "BELOTAG" ? fmtUSDT(r.pagador.saldo_usd) : fmtLocal(r.pagador.saldo_local, r.pagador.moneda_local)}</b></div>` : ""}
   </div>
   ${s.estado !== "FONDEANDO" ? `<div style="margin-top:12px">${htmlCerrada()}</div>` : ""}
   ${conv ? `
   <div class="cta-belotag" style="margin-top:12px">
     <b>Crea tu $belotag gratis</b>
-    <p>Con Belo te habrías ahorrado ${fmtUSD(r.ahorro_con_belotag_usd)} en este aporte: entre $belotags no hay comisión.</p>
+    <p>Con Belo te habrías ahorrado ${fmtUSD(r.ahorro_con_belotag_usd)} en este aporte: entre cuentas Belo no hay costo de cambio.</p>
     <div class="fila"><input class="entrada" id="input-belotag" value="${esc(sugerirBelotag(A.perfil?.nombre || a.nombre_pagador, pais))}">
     ${A.perfil ? "" : `<input class="entrada" id="input-tel" placeholder="Tu celular" style="max-width:130px">`}
     <button type="button" class="btn chico" id="btn-belotag">Crear</button></div>
   </div>` : ""}
-  ${A.belotagCreado ? `<div class="aviso ok" style="margin-top:12px">Ya tienes cuenta Belo: <b>${esc(A.belotagCreado)}</b>. Tu saldo empieza en $0 y tus próximos aportes no pagan comisión de cambio.</div>` : ""}
+  ${A.belotagCreado ? `<div class="aviso ok" style="margin-top:12px">Ya tienes cuenta Belo: <b>${esc(A.belotagCreado)}</b>. Tu saldo empieza en $0 y tus próximos aportes no pagan costo de cambio.</div>` : ""}
   ${A.error ? `<p class="error" style="margin-top:10px">${esc(A.error)}</p>` : ""}
   <div class="fila" style="margin-top:12px">
-    ${s.estado === "FONDEANDO" ? `<button class="btn bloque suave" id="btn-volver">Volver a la vaca</button>` : ""}
+    ${s.estado === "FONDEANDO" ? `<button class="btn bloque suave" id="btn-volver">Volver al fondo</button>` : ""}
     ${EMBEBIDO ? `<button class="btn bloque suave" id="btn-mensajes">Ir a mensajes</button>` : ""}
   </div>`;
 }
@@ -335,7 +366,7 @@ alMensajeSimulador(async (msg) => {
   if (msg.tipo !== "refrescar") return;
   try {
     const s = await api(`/sobres/${TOKEN}`);
-    const firma = (x) => JSON.stringify([x?.total_recaudado_usd, x?.estado, (x?.aportes || []).length]);
+    const firma = (x) => JSON.stringify([x?.total_recaudado_usd, x?.estado, (x?.aportes || []).length, (x?.participantes || []).map((p) => p.aportado_usd)]);
     const cambio = firma(s) !== firma(A.sobre);
     A.sobre = s;
     if (ACTOR) A.perfil = await perfilDemo(ACTOR);

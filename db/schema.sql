@@ -10,11 +10,14 @@ CREATE TABLE estado_sistema (
 	PRIMARY KEY (id)
 );
 
+
 CREATE TABLE mensajes_demo (
 	id SERIAL NOT NULL, 
 	destinatario_telefono VARCHAR(32) NOT NULL, 
 	destinatario_slug VARCHAR(32), 
 	remitente_nombre VARCHAR(80) NOT NULL, 
+	remitente_telefono VARCHAR(32), 
+	remitente_slug VARCHAR(32), 
 	canal VARCHAR(16) NOT NULL, 
 	texto VARCHAR(500) NOT NULL, 
 	url_accion VARCHAR(80), 
@@ -25,8 +28,10 @@ CREATE TABLE mensajes_demo (
 	PRIMARY KEY (id), 
 	CONSTRAINT mensaje_canal_valido CHECK (canal IN ('WHATSAPP', 'SMS_OTP', 'BELO_PUSH', 'BANCO_PUSH'))
 );
+
 CREATE INDEX ix_mensajes_demo_destinatario_slug ON mensajes_demo (destinatario_slug);
 CREATE INDEX ix_mensajes_demo_destinatario_telefono ON mensajes_demo (destinatario_telefono);
+CREATE INDEX ix_mensajes_demo_remitente_slug ON mensajes_demo (remitente_slug);
 
 CREATE TABLE usuarios (
 	id SERIAL NOT NULL, 
@@ -40,6 +45,11 @@ CREATE TABLE usuarios (
 	moneda_local VARCHAR(4) NOT NULL, 
 	riel_preferido VARCHAR(24) NOT NULL, 
 	identificador_riel VARCHAR(64), 
+	nombres VARCHAR(60), 
+	apellidos VARCHAR(60), 
+	tipo_documento VARCHAR(12) NOT NULL, 
+	correo VARCHAR(80), 
+	perfil_verificado BOOLEAN NOT NULL, 
 	saldo_usd NUMERIC(14, 2) NOT NULL, 
 	saldo_local NUMERIC(16, 2) NOT NULL, 
 	saldo_efectivo_cop NUMERIC(16, 2) NOT NULL, 
@@ -54,6 +64,21 @@ CREATE TABLE usuarios (
 	UNIQUE (documento), 
 	UNIQUE (belotag)
 );
+
+
+CREATE TABLE relaciones (
+	id SERIAL NOT NULL, 
+	remitente_id INTEGER NOT NULL, 
+	telefono_destino VARCHAR(32) NOT NULL, 
+	palabra VARCHAR(24) NOT NULL, 
+	envios INTEGER NOT NULL, 
+	reclamos INTEGER NOT NULL, 
+	creado_en TIMESTAMP WITH TIME ZONE DEFAULT now(), 
+	PRIMARY KEY (id), 
+	CONSTRAINT relacion_unica UNIQUE (remitente_id, telefono_destino), 
+	FOREIGN KEY(remitente_id) REFERENCES usuarios (id)
+);
+
 
 CREATE TABLE sobres (
 	id SERIAL NOT NULL, 
@@ -77,6 +102,14 @@ CREATE TABLE sobres (
 	destinatario_telefono VARCHAR(32), 
 	destinatario_documento VARCHAR(32), 
 	receptor_usuario_id INTEGER, 
+	cancelable BOOLEAN NOT NULL, 
+	reparto VARCHAR(12) NOT NULL, 
+	tipo_reunion VARCHAR(10), 
+	origen_gasto VARCHAR(120), 
+	monto_gasto_usd NUMERIC(14, 2), 
+	reclamado_en TIMESTAMP WITH TIME ZONE, 
+	vence_reclamo_en TIMESTAMP WITH TIME ZONE, 
+	alerta_reclamo_enviada BOOLEAN NOT NULL, 
 	recordatorio_host_activo BOOLEAN NOT NULL, 
 	recordatorio_receptor_activo BOOLEAN NOT NULL, 
 	acepta_aportes BOOLEAN NOT NULL, 
@@ -93,42 +126,18 @@ CREATE TABLE sobres (
 	CONSTRAINT sobre_recaudado_no_negativo CHECK (total_recaudado_usd >= 0), 
 	CONSTRAINT sobre_boveda_no_negativa CHECK (saldo_boveda_usd >= 0), 
 	CONSTRAINT sobre_semanas_rango CHECK (num_semanas BETWEEN 1 AND 12), 
-	CONSTRAINT sobre_gracia_valida CHECK (dias_gracia_reclamo IN (7, 14)), 
+	CONSTRAINT sobre_gracia_valida CHECK (dias_gracia_reclamo IN (7, 14, 30)), 
+	CONSTRAINT sobre_reparto_valido CHECK (reparto IN ('EQUITATIVO', 'PORCENTAJE', 'MONTO', 'ABIERTO')), 
 	CONSTRAINT boveda_con_telefono CHECK (destino_fondos <> 'BOVEDA_RECEPTOR' OR destinatario_telefono IS NOT NULL), 
 	CONSTRAINT vaca_con_meta CHECK (modo_fondeo <> 'VACA' OR meta_usd > 0), 
 	FOREIGN KEY(creador_id) REFERENCES usuarios (id), 
 	FOREIGN KEY(receptor_usuario_id) REFERENCES usuarios (id)
 );
+
 CREATE INDEX ix_sobres_creador ON sobres (creador_id);
 CREATE INDEX ix_sobres_estado_vence ON sobres (estado, vence_fondeo_en);
 CREATE UNIQUE INDEX ix_sobres_token_aporte ON sobres (token_aporte);
 CREATE UNIQUE INDEX ix_sobres_token_reclamo ON sobres (token_reclamo);
-
-CREATE TABLE aportes (
-	id SERIAL NOT NULL, 
-	sobre_id INTEGER NOT NULL, 
-	usuario_id INTEGER, 
-	nombre_pagador VARCHAR(80) NOT NULL, 
-	riel VARCHAR(24) NOT NULL, 
-	identificador_origen VARCHAR(64) NOT NULL, 
-	moneda_origen VARCHAR(4) NOT NULL, 
-	token_puente VARCHAR(12) NOT NULL, 
-	monto_local_pagado NUMERIC(16, 2) NOT NULL, 
-	tasa_base NUMERIC(16, 6) NOT NULL, 
-	spread_usd NUMERIC(14, 2) NOT NULL, 
-	monto_neto_usd NUMERIC(14, 2) NOT NULL, 
-	referencia VARCHAR(32) NOT NULL, 
-	claim_belotag_token VARCHAR(32), 
-	convirtio_a_belotag BOOLEAN NOT NULL, 
-	creado_en TIMESTAMP WITH TIME ZONE DEFAULT now(), 
-	PRIMARY KEY (id), 
-	CONSTRAINT aporte_riel_valido CHECK (riel IN ('BELOTAG', 'BRE_B', 'PIX')), 
-	CONSTRAINT aporte_monto_positivo CHECK (monto_neto_usd > 0), 
-	FOREIGN KEY(sobre_id) REFERENCES sobres (id) ON DELETE CASCADE, 
-	FOREIGN KEY(usuario_id) REFERENCES usuarios (id), 
-	UNIQUE (claim_belotag_token)
-);
-CREATE INDEX ix_aportes_sobre_id ON aportes (sobre_id);
 
 CREATE TABLE eventos_sobre (
 	id SERIAL NOT NULL, 
@@ -140,6 +149,7 @@ CREATE TABLE eventos_sobre (
 	PRIMARY KEY (id), 
 	FOREIGN KEY(sobre_id) REFERENCES sobres (id) ON DELETE CASCADE
 );
+
 CREATE INDEX ix_eventos_sobre_sobre_id ON eventos_sobre (sobre_id);
 
 CREATE TABLE movimientos (
@@ -158,6 +168,7 @@ CREATE TABLE movimientos (
 	FOREIGN KEY(usuario_id) REFERENCES usuarios (id), 
 	FOREIGN KEY(sobre_id) REFERENCES sobres (id) ON DELETE SET NULL
 );
+
 CREATE INDEX ix_movimientos_usuario_id ON movimientos (usuario_id);
 
 CREATE TABLE otps (
@@ -173,7 +184,26 @@ CREATE TABLE otps (
 	PRIMARY KEY (id), 
 	FOREIGN KEY(sobre_id) REFERENCES sobres (id) ON DELETE CASCADE
 );
+
 CREATE INDEX ix_otps_telefono ON otps (telefono);
+
+CREATE TABLE participantes_sobre (
+	id SERIAL NOT NULL, 
+	sobre_id INTEGER NOT NULL, 
+	usuario_id INTEGER, 
+	telefono VARCHAR(32) NOT NULL, 
+	nombre VARCHAR(80) NOT NULL, 
+	cuota_usd NUMERIC(14, 2), 
+	porcentaje NUMERIC(6, 2), 
+	aportado_usd NUMERIC(14, 2) NOT NULL, 
+	estado VARCHAR(12) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT participante_unico UNIQUE (sobre_id, telefono), 
+	FOREIGN KEY(sobre_id) REFERENCES sobres (id) ON DELETE CASCADE, 
+	FOREIGN KEY(usuario_id) REFERENCES usuarios (id)
+);
+
+CREATE INDEX ix_participantes_sobre_sobre_id ON participantes_sobre (sobre_id);
 
 CREATE TABLE retiros_boveda (
 	id SERIAL NOT NULL, 
@@ -194,6 +224,7 @@ CREATE TABLE retiros_boveda (
 	FOREIGN KEY(sobre_id) REFERENCES sobres (id) ON DELETE CASCADE, 
 	FOREIGN KEY(usuario_id) REFERENCES usuarios (id)
 );
+
 CREATE INDEX ix_retiros_boveda_sobre_id ON retiros_boveda (sobre_id);
 
 CREATE TABLE sesiones (
@@ -201,12 +232,15 @@ CREATE TABLE sesiones (
 	usuario_id INTEGER NOT NULL, 
 	alcance VARCHAR(20) NOT NULL, 
 	sobre_id_acotado INTEGER, 
+	nivel INTEGER NOT NULL, 
+	intentos_identidad INTEGER NOT NULL, 
 	expira_en TIMESTAMP WITH TIME ZONE NOT NULL, 
 	PRIMARY KEY (token_hash), 
 	CONSTRAINT sesion_alcance_valido CHECK (alcance IN ('BELO_APP', 'PORTADOR_BOVEDA')), 
 	FOREIGN KEY(usuario_id) REFERENCES usuarios (id) ON DELETE CASCADE, 
 	FOREIGN KEY(sobre_id_acotado) REFERENCES sobres (id) ON DELETE CASCADE
 );
+
 
 CREATE TABLE tramos_sobre (
 	id SERIAL NOT NULL, 
@@ -215,14 +249,43 @@ CREATE TABLE tramos_sobre (
 	monto_usd NUMERIC(14, 2) NOT NULL, 
 	estado VARCHAR(20) NOT NULL, 
 	habilitado_en TIMESTAMP WITH TIME ZONE NOT NULL, 
-	vence_en TIMESTAMP WITH TIME ZONE NOT NULL, 
-	alerta_48h_enviada BOOLEAN NOT NULL, 
 	procesado_en TIMESTAMP WITH TIME ZONE, 
 	PRIMARY KEY (id), 
-	CONSTRAINT tramo_estado_valido CHECK (estado IN ('PROGRAMADO', 'DISPONIBLE', 'ACEPTADO', 'DEVUELTO')), 
+	CONSTRAINT tramo_estado_valido CHECK (estado IN ('PROGRAMADO', 'LIBERADO', 'DEVUELTO')), 
 	CONSTRAINT tramo_monto_no_negativo CHECK (monto_usd >= 0), 
 	CONSTRAINT tramo_semana_unica UNIQUE (sobre_id, indice_semana), 
 	FOREIGN KEY(sobre_id) REFERENCES sobres (id) ON DELETE CASCADE
 );
-CREATE INDEX ix_tramos_estado_fechas ON tramos_sobre (estado, habilitado_en, vence_en);
+
+CREATE INDEX ix_tramos_estado_fechas ON tramos_sobre (estado, habilitado_en);
 CREATE INDEX ix_tramos_sobre_sobre_id ON tramos_sobre (sobre_id);
+
+CREATE TABLE aportes (
+	id SERIAL NOT NULL, 
+	sobre_id INTEGER NOT NULL, 
+	usuario_id INTEGER, 
+	nombre_pagador VARCHAR(80) NOT NULL, 
+	riel VARCHAR(24) NOT NULL, 
+	identificador_origen VARCHAR(64) NOT NULL, 
+	moneda_origen VARCHAR(4) NOT NULL, 
+	token_puente VARCHAR(12) NOT NULL, 
+	monto_local_pagado NUMERIC(16, 2) NOT NULL, 
+	tasa_base NUMERIC(16, 6) NOT NULL, 
+	spread_usd NUMERIC(14, 2) NOT NULL, 
+	monto_neto_usd NUMERIC(14, 2) NOT NULL, 
+	reembolsado_usd NUMERIC(14, 2) NOT NULL, 
+	participante_id INTEGER, 
+	referencia VARCHAR(32) NOT NULL, 
+	claim_belotag_token VARCHAR(32), 
+	convirtio_a_belotag BOOLEAN NOT NULL, 
+	creado_en TIMESTAMP WITH TIME ZONE DEFAULT now(), 
+	PRIMARY KEY (id), 
+	CONSTRAINT aporte_riel_valido CHECK (riel IN ('BELOTAG', 'BRE_B', 'PIX', 'TRANSF_ARS', 'SEPA_EUR', 'SPEI_MXN', 'TRANSF_CLP', 'TRANSF_PEN', 'TRANSF_BOB')), 
+	CONSTRAINT aporte_monto_positivo CHECK (monto_neto_usd > 0), 
+	FOREIGN KEY(sobre_id) REFERENCES sobres (id) ON DELETE CASCADE, 
+	FOREIGN KEY(usuario_id) REFERENCES usuarios (id), 
+	FOREIGN KEY(participante_id) REFERENCES participantes_sobre (id) ON DELETE SET NULL, 
+	UNIQUE (claim_belotag_token)
+);
+
+CREATE INDEX ix_aportes_sobre_id ON aportes (sobre_id);

@@ -64,11 +64,10 @@ class Estado:
 
 
 class EstadoTramo:
-    PROGRAMADO = "PROGRAMADO"
-    DISPONIBLE = "DISPONIBLE"
-    ACEPTADO = "ACEPTADO"
-    DEVUELTO = "DEVUELTO"
-    TODOS = (PROGRAMADO, DISPONIBLE, ACEPTADO, DEVUELTO)
+    PROGRAMADO = "PROGRAMADO"  # todavía bloqueado: el remitente aún puede cancelarlo (si el sobre es cancelable)
+    LIBERADO = "LIBERADO"  # ya es del destinatario: vive en su bóveda y no vence
+    DEVUELTO = "DEVUELTO"  # cancelado antes de liberarse: volvió a quienes aportaron
+    TODOS = (PROGRAMADO, LIBERADO, DEVUELTO)
 
 
 class Bolsillo:
@@ -87,7 +86,9 @@ class Canal:
     TODOS = (WHATSAPP, SMS_OTP, BELO_PUSH, BANCO_PUSH)
 
 
-RIELES_APORTE = ("BELOTAG", "BRE_B", "PIX")
+RIELES_APORTE = ("BELOTAG", "BRE_B", "PIX", "TRANSF_ARS", "SEPA_EUR", "SPEI_MXN", "TRANSF_CLP", "TRANSF_PEN", "TRANSF_BOB")
+REPARTOS = ("EQUITATIVO", "PORCENTAJE", "MONTO", "ABIERTO")
+TIPOS_REUNION = ("SOLICITAR", "DIVIDIR")
 RIELES_SALIDA = ("LLAVE_BRE_B", "PIX", "EFECTIVO_CORRESPONSAL", "A_MI_BELOTAG")
 ALCANCES = ("BELO_APP", "PORTADOR_BOVEDA")
 
@@ -120,6 +121,11 @@ class Usuario(Base):
     moneda_local: Mapped[str] = mapped_column(String(4), default="COP", nullable=False)
     riel_preferido: Mapped[str] = mapped_column(String(24), default="BRE_B", nullable=False)
     identificador_riel: Mapped[Optional[str]] = mapped_column(String(64))
+    nombres: Mapped[Optional[str]] = mapped_column(String(60))
+    apellidos: Mapped[Optional[str]] = mapped_column(String(60))
+    tipo_documento: Mapped[str] = mapped_column(String(12), default="CC", nullable=False)
+    correo: Mapped[Optional[str]] = mapped_column(String(80))
+    perfil_verificado: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     saldo_usd: Mapped[Decimal] = mapped_column(USD, default=Decimal("0"), nullable=False)
     saldo_local: Mapped[Decimal] = mapped_column(LOCAL, default=Decimal("0"), nullable=False)
     saldo_efectivo_cop: Mapped[Decimal] = mapped_column(LOCAL, default=Decimal("0"), nullable=False)
@@ -157,6 +163,14 @@ class Sobre(Base):
     destinatario_telefono: Mapped[Optional[str]] = mapped_column(String(32))
     destinatario_documento: Mapped[Optional[str]] = mapped_column(String(32))
     receptor_usuario_id: Mapped[Optional[int]] = mapped_column(ForeignKey("usuarios.id"))
+    cancelable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    reparto: Mapped[str] = mapped_column(String(12), default="EQUITATIVO", nullable=False)
+    tipo_reunion: Mapped[Optional[str]] = mapped_column(String(10))
+    origen_gasto: Mapped[Optional[str]] = mapped_column(String(120))
+    monto_gasto_usd: Mapped[Optional[Decimal]] = mapped_column(USD)
+    reclamado_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    vence_reclamo_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    alerta_reclamo_enviada: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     recordatorio_host_activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     recordatorio_receptor_activo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     acepta_aportes: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -174,7 +188,8 @@ class Sobre(Base):
         CheckConstraint("total_recaudado_usd >= 0", name="sobre_recaudado_no_negativo"),
         CheckConstraint("saldo_boveda_usd >= 0", name="sobre_boveda_no_negativa"),
         CheckConstraint("num_semanas BETWEEN 1 AND 12", name="sobre_semanas_rango"),
-        CheckConstraint("dias_gracia_reclamo IN (7, 14)", name="sobre_gracia_valida"),
+        CheckConstraint("dias_gracia_reclamo IN (7, 14, 30)", name="sobre_gracia_valida"),
+        CheckConstraint(_in("reparto", REPARTOS), name="sobre_reparto_valido"),
         CheckConstraint(
             "destino_fondos <> 'BOVEDA_RECEPTOR' OR destinatario_telefono IS NOT NULL",
             name="boveda_con_telefono",
@@ -196,15 +211,13 @@ class TramoSobre(Base):
     monto_usd: Mapped[Decimal] = mapped_column(USD, nullable=False)
     estado: Mapped[str] = mapped_column(String(20), nullable=False)
     habilitado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    vence_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    alerta_48h_enviada: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     procesado_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         CheckConstraint(_in("estado", EstadoTramo.TODOS), name="tramo_estado_valido"),
         CheckConstraint("monto_usd >= 0", name="tramo_monto_no_negativo"),
         UniqueConstraint("sobre_id", "indice_semana", name="tramo_semana_unica"),
-        Index("ix_tramos_estado_fechas", "estado", "habilitado_en", "vence_en"),
+        Index("ix_tramos_estado_fechas", "estado", "habilitado_en"),
     )
 
 
@@ -223,6 +236,8 @@ class Aporte(Base):
     tasa_base: Mapped[Decimal] = mapped_column(TASA, nullable=False)
     spread_usd: Mapped[Decimal] = mapped_column(USD, default=Decimal("0"), nullable=False)
     monto_neto_usd: Mapped[Decimal] = mapped_column(USD, nullable=False)
+    reembolsado_usd: Mapped[Decimal] = mapped_column(USD, default=Decimal("0"), nullable=False)
+    participante_id: Mapped[Optional[int]] = mapped_column(ForeignKey("participantes_sobre.id", ondelete="SET NULL"))
     referencia: Mapped[str] = mapped_column(String(32), nullable=False)
     claim_belotag_token: Mapped[Optional[str]] = mapped_column(String(32), unique=True)
     convirtio_a_belotag: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -309,6 +324,8 @@ class Sesion(Base):
     usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=False)
     alcance: Mapped[str] = mapped_column(String(20), nullable=False)
     sobre_id_acotado: Mapped[Optional[int]] = mapped_column(ForeignKey("sobres.id", ondelete="CASCADE"))
+    nivel: Mapped[int] = mapped_column(Integer, default=1, nullable=False)  # 1 = código SMS · 2 = identidad confirmada
+    intentos_identidad: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     expira_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     __table_args__ = (CheckConstraint(_in("alcance", ALCANCES), name="sesion_alcance_valido"),)
@@ -334,3 +351,37 @@ class MensajeDemo(Base):
     creado_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (CheckConstraint(_in("canal", Canal.TODOS), name="mensaje_canal_valido"),)
+
+
+class ParticipanteSobre(Base):
+    """Quién aporta a una vaca o a un sobre conjunto y cuánto le toca (cuota y porcentaje del total)."""
+
+    __tablename__ = "participantes_sobre"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sobre_id: Mapped[int] = mapped_column(ForeignKey("sobres.id", ondelete="CASCADE"), index=True, nullable=False)
+    usuario_id: Mapped[Optional[int]] = mapped_column(ForeignKey("usuarios.id"))
+    telefono: Mapped[str] = mapped_column(String(32), nullable=False)
+    nombre: Mapped[str] = mapped_column(String(80), nullable=False)
+    cuota_usd: Mapped[Optional[Decimal]] = mapped_column(USD)  # nulo en las colectas abiertas
+    porcentaje: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 2))
+    aportado_usd: Mapped[Decimal] = mapped_column(USD, default=Decimal("0"), nullable=False)
+    estado: Mapped[str] = mapped_column(String(12), default="PENDIENTE", nullable=False)  # PENDIENTE | PAGO
+
+    __table_args__ = (UniqueConstraint("sobre_id", "telefono", name="participante_unico"),)
+
+
+class Relacion(Base):
+    """Relación entre quien envía y un número: guarda la palabra familiar y el nivel de confianza (historial)."""
+
+    __tablename__ = "relaciones"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    remitente_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), nullable=False)
+    telefono_destino: Mapped[str] = mapped_column(String(32), nullable=False)
+    palabra: Mapped[str] = mapped_column(String(24), nullable=False)
+    envios: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    reclamos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    creado_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (UniqueConstraint("remitente_id", "telefono_destino", name="relacion_unica"),)

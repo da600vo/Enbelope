@@ -1,5 +1,5 @@
-// Utilidades compartidas: cliente HTTP con sesión por actor, formato multimoneda y de fechas,
-// íconos SVG, puente con el simulador (postMessage) y un generador de QR en SVG sin dependencias.
+// Utilidades compartidas: cliente HTTP con sesión por actor, formato multimoneda y de fechas, íconos y banderas SVG,
+// puente con el simulador (postMessage) y un generador de QR en SVG sin dependencias.
 
 const API = window.API_BASE || "";
 const PARAMS = new URLSearchParams(location.search);
@@ -27,6 +27,7 @@ async function api(path, { method = "GET", body, token } = {}) {
     else if (Array.isArray(data?.detail)) msg = data.detail.map((d) => d.msg).join(". ");
     const e = new Error(msg);
     e.status = r.status;
+    e.datos = data;
     throw e;
   }
   return data;
@@ -40,12 +41,14 @@ const ICONOS = {
   bell: '<path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  checkc: '<circle cx="12" cy="12" r="9.5"/><path d="M7.8 12.4l3 3 5.4-6"/>',
   checks: '<path d="M2.5 12.5L7 17l9-9.5"/><path d="M10.2 15.2l1.8 1.8 9-9.5"/>',
   send: '<path d="M4 12l16-8-5 16-3.5-6.5z"/><path d="M11.5 13.5L20 4"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   chev: '<path d="M9 5l7 7-7 7"/>',
   chevDown: '<path d="M5 9l7 7 7-7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
   users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.2c2.5.3 4.5 2.4 4.5 5.8"/>',
   envelope: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5L12 13l8.5-6.5"/>',
   wallet: '<path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><circle cx="16.5" cy="13.5" r="1.2"/>',
@@ -65,27 +68,49 @@ const ICONOS = {
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
-  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.2"/>',
   bank: '<path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>',
   signal: '<path d="M4 20v-3M9 20v-6M14 20v-9M19 20V6"/>',
+  speaker: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+  face: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1M15 10v1M9.5 15c1.4 1.2 3.6 1.2 5 0"/>',
+  bug: '<rect x="8" y="8" width="8" height="11" rx="4"/><path d="M12 8V5M8 12H4M16 12h4M8.5 16l-3 2M15.5 16l3 2M9 5l1.5 2M15 5l-1.5 2"/>',
+  receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
 };
 const ico = (nombre, cls = "") => `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[nombre] || ""}</svg>`;
 
-// ───────── personas ─────────
+// ───────── banderas (círculos SVG propios; las banderas emoji no se ven en Windows) ─────────
+
+const BANDERAS = {
+  CO: '<rect width="24" height="12" fill="#FCD116"/><rect y="12" width="24" height="6" fill="#003893"/><rect y="18" width="24" height="6" fill="#CE1126"/>',
+  BR: '<rect width="24" height="24" fill="#009C3B"/><path d="M12 3.5L22 12 12 20.5 2 12z" fill="#FFDF00"/><circle cx="12" cy="12" r="4.3" fill="#002776"/><path d="M8 11.2c2.6-.8 5.6-.3 8 1.3" stroke="#fff" stroke-width=".8" fill="none"/>',
+  AR: '<rect width="24" height="24" fill="#74ACDF"/><rect y="8" width="24" height="8" fill="#fff"/><circle cx="12" cy="12" r="2.4" fill="#F6B40E"/>',
+  US: '<rect width="24" height="24" fill="#fff"/><g fill="#B22234"><rect y="0" width="24" height="3.4"/><rect y="6.9" width="24" height="3.4"/><rect y="13.7" width="24" height="3.4"/><rect y="20.6" width="24" height="3.4"/></g><rect width="12" height="13.7" fill="#3C3B6E"/><g fill="#fff"><circle cx="3" cy="3" r=".9"/><circle cx="7" cy="3" r=".9"/><circle cx="3" cy="7" r=".9"/><circle cx="7" cy="7" r=".9"/><circle cx="5" cy="5" r=".9"/><circle cx="9" cy="5" r=".9"/><circle cx="5" cy="9.5" r=".9"/><circle cx="9" cy="9.5" r=".9"/></g>',
+  EU: '<rect width="24" height="24" fill="#003399"/><g fill="#FFCC00">' + Array.from({ length: 12 }, (_, i) => `<circle cx="${(12 + 7 * Math.sin((i * Math.PI) / 6)).toFixed(2)}" cy="${(12 - 7 * Math.cos((i * Math.PI) / 6)).toFixed(2)}" r="1.1"/>`).join("") + "</g>",
+  MX: '<rect width="24" height="24" fill="#fff"/><rect width="8" height="24" fill="#006847"/><rect x="16" width="8" height="24" fill="#CE1126"/><circle cx="12" cy="12" r="2.2" fill="#8B5E3C"/>',
+  CL: '<rect width="24" height="24" fill="#fff"/><rect y="12" width="24" height="12" fill="#D52B1E"/><rect width="10" height="12" fill="#0039A6"/><circle cx="5" cy="6" r="2" fill="#fff"/>',
+  PE: '<rect width="24" height="24" fill="#fff"/><rect width="8" height="24" fill="#D91023"/><rect x="16" width="8" height="24" fill="#D91023"/>',
+  BO: '<rect width="24" height="8" fill="#D52B1E"/><rect y="8" width="24" height="8" fill="#F9E300"/><rect y="16" width="24" height="8" fill="#007934"/>',
+};
+const bandera = (pais, px = 28) =>
+  `<span class="bandera" style="width:${px}px;height:${px}px"><svg viewBox="0 0 24 24" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${BANDERAS[pais] || '<rect width="24" height="24" fill="#6b7280"/>'}</svg></span>`;
+
+// ───────── personas: la foto de cada una es la bandera de su país ─────────
 
 const PERSONAS = {
-  carlos: { nombre: "Carlos", completo: "Carlos Castro", iniciales: "CC", color: "#7c3aed", pais: "CO" },
-  thiago: { nombre: "Thiago", completo: "Thiago Silva", iniciales: "TS", color: "#0f9d6b", pais: "BR" },
-  valentina: { nombre: "Valentina", completo: "Valentina Gómez", iniciales: "VG", color: "#e8645a", pais: "CO" },
-  martin: { nombre: "Martín", completo: "Martín Pérez", iniciales: "MP", color: "#4f46e5", pais: "AR" },
-  mama_rosa: { nombre: "Doña Rosa", completo: "Doña Rosa", iniciales: "DR", color: "#b7791f", pais: "CO" },
-  intruso: { nombre: "Desconocido", completo: "Desconocido", iniciales: "?", color: "#6b7280", pais: "" },
+  carlos: { nombre: "Carlos", completo: "Carlos Castro", pais: "CO" },
+  joao: { nombre: "João", completo: "João Silva", pais: "BR" },
+  valentina: { nombre: "Valentina", completo: "Valentina Gómez", pais: "CO" },
+  thiago: { nombre: "Thiago", completo: "Thiago Pérez", pais: "AR" },
+  gladys: { nombre: "Doña Gladys", completo: "Doña Gladys", pais: "CO" },
+  intruso: { nombre: "Desconocido", completo: "Desconocido", pais: "" },
 };
 const avatar = (slug, px = 36) => {
-  const p = PERSONAS[slug] || { iniciales: "?", color: "#6b7280" };
-  return `<span class="avatar" style="--av:${p.color};width:${px}px;height:${px}px;font-size:${Math.round(px * 0.38)}px">${p.iniciales}</span>`;
+  const p = PERSONAS[slug];
+  if (!p || !p.pais) return `<span class="avatar anonimo" style="width:${px}px;height:${px}px">${ico("user")}</span>`;
+  return bandera(p.pais, px);
 };
 const avatarBelo = (px = 36) => `<span class="avatar belo" style="width:${px}px;height:${px}px;font-size:${Math.round(px * 0.5)}px">b</span>`;
+const iniciales = (n) => (n || "?").split(" ").filter(Boolean).slice(0, 2).map((x) => x[0]).join("").toUpperCase();
+const avatarNombre = (n, px = 34) => `<span class="avatar anonimo" style="width:${px}px;height:${px}px;font-size:${Math.round(px * 0.38)}px">${esc(iniciales(n))}</span>`;
 
 // ───────── formato ─────────
 
@@ -93,7 +118,16 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-const TASAS_FIJAS = { USD: 1, COP: 4150, BRL: 5.8 };
+const TASAS_FIJAS = { USD: 1, COP: 3480, BRL: 5.67, EUR: 0.92, ARS: 1740, MXN: 19.5, CLP: 940, PEN: 3.72, BOB: 6.96 };
+let TASAS_VIVAS = null; // se llena con /tasas; si falla, quedan las de referencia de arriba
+async function cargarTasasVivas() {
+  try {
+    const r = await api("/tasas");
+    TASAS_VIVAS = r;
+    for (const m of r.monedas) TASAS_FIJAS[m.codigo] = m.mid;
+  } catch {}
+  return TASAS_VIVAS;
+}
 
 function numES(n, dec) {
   const v = Number(n || 0);
@@ -115,11 +149,13 @@ function fmtLocal(n, moneda) {
   const v = Number(n || 0);
   if (moneda === "USD") return fmtUSDT(v);
   if (moneda === "BRL") return `R$ ${numES(v, true)}`;
+  if (moneda === "EUR") return `€ ${numES(v, true)}`;
   const conDec = Math.round(v * 100) % 100 !== 0;
   return `$${numES(v, conDec)} ${moneda}`;
 }
 
 const aLocal = (usd, moneda) => Number(usd || 0) * (TASAS_FIJAS[moneda] || 1);
+const pct = (n) => `${Number(n || 0).toFixed(Number(n) % 1 === 0 ? 0 : 1).replace(".", ",")} %`;
 
 // "+573504024984" -> "+57 350 402 4984"
 function fmtTel(tel) {
@@ -144,6 +180,7 @@ const fmtDia = (iso) => limpiarFecha(new Date(iso).toLocaleDateString("es-CO", {
 const fmtDiaCorto = (iso) => limpiarFecha(new Date(iso).toLocaleDateString("es-CO", { day: "numeric", month: "short", timeZone: TZ }));
 const fmtHora = (iso) => new Date(iso).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: TZ }).replace(/\s/g, " ");
 const claveDia = (iso) => new Date(iso).toLocaleDateString("es-CO", { timeZone: TZ });
+const mmss = (seg) => `${String(Math.floor(Math.max(0, seg) / 60)).padStart(2, "0")}:${String(Math.max(0, Math.floor(seg)) % 60).padStart(2, "0")}`;
 
 function fmtDuracion(seg) {
   seg = Math.max(0, Math.round(seg));
@@ -153,24 +190,45 @@ function fmtDuracion(seg) {
   return `${Math.max(1, m)} min`;
 }
 
-// Etiquetas del medio de pago como texto corto (sin banderas ni emojis).
+// ───────── monedas y medios de pago ─────────
+
+const MONEDAS_UI = [
+  { codigo: "USD", nombre: "Dólares", pais: "US" },
+  { codigo: "COP", nombre: "Pesos colombianos", pais: "CO" },
+  { codigo: "BRL", nombre: "Reales", pais: "BR" },
+  { codigo: "EUR", nombre: "Euros", pais: "EU" },
+  { codigo: "ARS", nombre: "Pesos argentinos", pais: "AR" },
+];
+const MAS_MONEDAS = [
+  { codigo: "MXN", nombre: "Pesos mexicanos", pais: "MX" },
+  { codigo: "CLP", nombre: "Pesos chilenos", pais: "CL" },
+  { codigo: "PEN", nombre: "Soles", pais: "PE" },
+  { codigo: "BOB", nombre: "Bolivianos", pais: "BO" },
+];
+const RIEL_POR_MONEDA = { USD: "BELOTAG", COP: "BRE_B", BRL: "PIX", EUR: "SEPA_EUR", ARS: "TRANSF_ARS", MXN: "SPEI_MXN", CLP: "TRANSF_CLP", PEN: "TRANSF_PEN", BOB: "TRANSF_BOB" };
 const RIELES = {
-  BELOTAG: { marca: "BELO", nombre: "$belotag", moneda: "USD", puente: "USD₮" },
-  BRE_B: { marca: "BRE-B", nombre: "Llave Bre-B", moneda: "COP", puente: "COLt" },
-  PIX: { marca: "PIX", nombre: "Pix", moneda: "BRL", puente: "BRAt" },
+  BELOTAG: { marca: "BELO", nombre: "$belotag", moneda: "USD", sub: "Dólares digitales entre cuentas Belo. Sin comisión." },
+  BRE_B: { marca: "BRE-B", nombre: "Llave Bre-B", moneda: "COP", sub: "Pesos colombianos." },
+  PIX: { marca: "PIX", nombre: "Pix", moneda: "BRL", sub: "Reales." },
+  TRANSF_ARS: { marca: "TRANSF", nombre: "Transferencia en pesos argentinos", moneda: "ARS", sub: "Medio simulado." },
+  SEPA_EUR: { marca: "SEPA", nombre: "Transferencia en euros", moneda: "EUR", sub: "Medio simulado." },
+  SPEI_MXN: { marca: "SPEI", nombre: "Transferencia en pesos mexicanos", moneda: "MXN", sub: "Medio simulado." },
+  TRANSF_CLP: { marca: "TRANSF", nombre: "Transferencia en pesos chilenos", moneda: "CLP", sub: "Medio simulado." },
+  TRANSF_PEN: { marca: "TRANSF", nombre: "Transferencia en soles", moneda: "PEN", sub: "Medio simulado." },
+  TRANSF_BOB: { marca: "TRANSF", nombre: "Transferencia en bolivianos", moneda: "BOB", sub: "Medio simulado." },
 };
 const SALIDAS = {
-  LLAVE_BRE_B: { marca: "BRE-B", nombre: "Llave Bre-B", moneda: "COP", icono: "key" },
-  PIX: { marca: "PIX", nombre: "Pix", moneda: "BRL", icono: "arrow" },
-  EFECTIVO_CORRESPONSAL: { marca: "EFECTIVO", nombre: "Efectivo en corresponsal", moneda: "COP", icono: "cash" },
-  A_MI_BELOTAG: { marca: "BELO", nombre: "Mi $belotag", moneda: "USD", icono: "wallet" },
+  LLAVE_BRE_B: { marca: "BRE-B", nombre: "Llave Bre-B", moneda: "COP", icono: "key", sub: "A tu llave. Sin comisión." },
+  PIX: { marca: "PIX", nombre: "Pix", moneda: "BRL", icono: "arrow", sub: "A tu clave Pix. Sin comisión." },
+  EFECTIVO_CORRESPONSAL: { marca: "EFECTIVO", nombre: "Efectivo en corresponsal", moneda: "COP", icono: "cash", sub: "Un PIN para cobrar en ventanilla. Comisión de 1 %." },
+  A_MI_BELOTAG: { marca: "BELO", nombre: "Mi $belotag", moneda: "USD", icono: "wallet", sub: "A tu cuenta Belo. Sin comisión." },
 };
 const marcaRiel = (m) => `<span class="marca-riel">${esc(m)}</span>`;
 
 // Lenguaje simple para los estados.
 const ESTADOS = {
-  CREADO: ["Nueva", "gris"],
-  FONDEANDO: ["Juntando plata", "azul"],
+  CREADO: ["Nuevo", "gris"],
+  FONDEANDO: ["Reuniendo", "azul"],
   ACTIVO: ["Activo", "verde"],
   LIQUIDADO: ["Completo", "verde"],
   DEVUELTO_TOTAL: ["Devuelto", "naranja"],
@@ -179,15 +237,14 @@ const ESTADOS = {
 const badgeEstado = (e) => `<span class="pill pill-${(ESTADOS[e] || [e, "gris"])[1]}">${(ESTADOS[e] || [e])[0]}</span>`;
 
 const TRAMO = {
-  ACEPTADO: ["Guardada", "verde"],
-  DISPONIBLE: ["Lista para guardar", "amarillo"],
+  LIBERADO: ["Liberada", "verde"],
   PROGRAMADO: ["Programada", "gris"],
-  DEVUELTO: ["Devuelta", "naranja"],
+  DEVUELTO: ["Cancelada", "naranja"],
 };
 
 function progreso(total, meta) {
-  const pct = meta > 0 ? Math.min(100, (total / meta) * 100) : 0;
-  return `<div class="barra"><div style="width:${pct}%"></div></div>`;
+  const p = meta > 0 ? Math.min(100, (total / meta) * 100) : 0;
+  return `<div class="barra"><div style="width:${p}%"></div></div>`;
 }
 
 // ───────── UI mínima ─────────
@@ -213,6 +270,18 @@ async function copiar(texto) {
   } catch {
     prompt("Copia el link:", texto);
   }
+}
+
+// Lee en voz alta (voz del navegador, en español) para quien no lee con facilidad.
+function hablar(texto) {
+  if (!("speechSynthesis" in window)) return toast("Tu navegador no puede leer en voz alta", "error");
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(texto);
+  u.lang = "es-CO";
+  u.rate = 0.95;
+  const voz = window.speechSynthesis.getVoices().find((v) => v.lang?.startsWith("es"));
+  if (voz) u.voice = voz;
+  window.speechSynthesis.speak(u);
 }
 
 // Avisa al simulador (si esta página vive dentro de un celular simulado).

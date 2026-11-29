@@ -1,22 +1,14 @@
-// /s/{token}: bóveda persistente en USD₮ ("el link es la billetera").
-// OTP solo al celular que fijó el Host, cuotas semanales, ahorro en dólares, retiros parciales y recordatorios.
+// /s/{token}: cobro seguro de un sobre. Paso 1: código SMS al celular fijado por quien envía (más la palabra de la familia
+// si algo se ve raro). Paso 2: confirmar identidad. Recién ahí se ven los montos. Luego, retiros parciales sin vencimiento.
 
 const TOKEN = location.pathname.split("/").filter(Boolean).pop();
 const R = {
-  sobre: null,
-  yo: null, // usuario receptor (tras validar el código)
-  tok: Sesion.get(`s_${TOKEN}`),
-  paso: "inicio", // inicio | codigo | boveda
-  otp: null,
-  codigo: "",
-  documento: "",
-  sacar: false,
-  rielSalida: null,
-  montoSalida: null,
-  cotSalida: null,
-  recibo: null,
-  error: "",
-  ocupado: false,
+  sobre: null, yo: null, tok: Sesion.get(`s_${TOKEN}`),
+  paso: "inicio", // inicio | codigo | identidad | boveda
+  mascara: null, codigo: "", palabra: "", requierePalabra: false,
+  ident: null, captcha: false, sesionHasta: 0,
+  salida: null, monto: null, cot: null, cotHasta: 0, confirmando: false, recibo: null,
+  ayuda: null, ayudaLibre: "", error: "", ocupado: false,
 };
 const raiz = document.getElementById("raiz");
 
@@ -24,312 +16,377 @@ document.body.classList.remove("tema-web");
 document.body.classList.add(`tema-${ACTOR || "web"}`);
 if (EMBEBIDO) document.body.classList.add("embebido");
 
+const monedaReceptor = () => ({ BRL: "BRL", ARS: "ARS" }[R.yo?.moneda_local] || "COP");
+const nombreHost = () => R.sobre.creador.nombre.split(" ")[0];
+
 async function cargar() {
   try {
     R.sobre = await api(`/sobres/${TOKEN}`, { token: R.tok });
     if (R.tok && R.sobre.es_receptor) {
       if (!R.yo) R.yo = (await api("/me", { token: R.tok })).usuario;
       R.paso = "boveda";
-    } else if (R.tok && !R.sobre.es_receptor) {
+      fijarSesion();
+    } else if (R.tok && R.sobre.protegido && R.sobre.necesita_identidad) {
+      R.paso = "identidad";
+      fijarSesion();
+      await cargarIdentidad();
+    } else if (R.tok) {
       Sesion.cerrar(`s_${TOKEN}`);
       R.tok = null;
+      R.paso = "inicio";
     }
     pintar();
   } catch (e) {
     raiz.innerHTML = `<div class="seccion"><div class="aviso peligro">${esc(e.message)}</div></div>`;
   }
+  avisarSimulador("listo");
 }
 
-const monedaReceptor = () => (R.yo?.moneda_local === "BRL" ? "BRL" : "COP");
+function fijarSesion() {
+  const seg = R.sobre.sesion_segundos;
+  if (seg) R.sesionHasta = Date.now() + seg * 1000;
+}
+
+async function cargarIdentidad() {
+  try { R.ident = await api(`/sobres/${TOKEN}/identidad`, { token: R.tok }); } catch (e) { R.error = e.message; }
+}
+
+// ═════════════════════ pantalla ═════════════════════
+
+function cabecera() {
+  const s = R.sobre;
+  const host = esc(s.creador.nombre);
+  if (s.protegido) {
+    return `<div class="tarjeta">
+      <div class="chico" style="color:var(--t-muted)">${host} te quiere enviar dinero</div>
+      <div class="titulo-pag">Un sobre Belo para ti</div>
+      <div class="chico" style="margin-top:4px;color:var(--t-muted)">Por tu seguridad, el monto y los detalles se muestran después de confirmar quién eres.</div>
+      ${s.codigo_seguridad
+        ? `<div class="aviso info chico" style="margin-top:12px"><div class="fila entre"><span>Código de seguridad</span><span class="codigo-seguridad">${esc(s.codigo_seguridad)}</span></div><div style="margin-top:6px">Debe ser igual al que te dijo ${esc(nombreHost())}. Si no coincide, no sigas.</div></div>`
+        : `<div class="aviso alerta chico" style="margin-top:12px">Algo se ve raro, por eso no mostramos el código de seguridad. Pídele a ${esc(nombreHost())} la palabra de la familia.</div>`}
+    </div>`;
+  }
+  const mon = R.yo ? monedaReceptor() : "COP";
+  const semanal = s.num_semanas > 1;
+  return `<div class="tarjeta">
+    <div class="chico" style="color:var(--t-muted)">${host} te envió</div>
+    <div class="titulo-pag">${esc(s.titulo || "Un sobre Belo")}</div>
+    ${s.mensaje ? `<div class="chico" style="margin-top:2px">“${esc(s.mensaje)}”</div>` : ""}
+    <div class="mediano" style="margin-top:10px">${fmtUSDT(s.total_recaudado_usd)}</div>
+    <div class="equiv">Aprox. ${fmtLocal(aLocal(s.total_recaudado_usd, mon), mon)} · ${semanal ? `en ${s.num_semanas} cuotas semanales` : "disponible hoy"} · en dólares digitales</div>
+    <div class="aviso info chico" style="margin-top:12px"><div class="fila entre"><span>Código de seguridad</span><span class="codigo-seguridad">${esc(s.codigo_seguridad)}</span></div></div>
+  </div>`;
+}
 
 function pintar() {
   const s = R.sobre;
-  const nombreHost = s.creador.nombre.split(" ")[0];
-  const semanal = s.num_semanas > 1;
-  const mon = R.yo ? monedaReceptor() : "COP";
-  const cab = `
-    <div class="tarjeta">
-      <div class="chico" style="color:var(--t-muted)">${esc(s.creador.nombre)} te envió</div>
-      <div class="titulo-pag">${esc(s.titulo || "Un sobre Belo")}</div>
-      ${s.mensaje ? `<div class="chico" style="margin-top:2px">“${esc(s.mensaje)}”</div>` : ""}
-      <div class="mediano" style="margin-top:10px">${fmtUSDT(s.total_recaudado_usd)}</div>
-      <div class="equiv">Aprox. ${fmtLocal(aLocal(s.total_recaudado_usd, mon), mon)} · ${semanal ? `en ${s.num_semanas} cuotas semanales` : "disponible hoy"} · se guarda en dólares digitales</div>
-      <div class="aviso info chico" style="margin-top:12px">
-        <div class="fila entre"><span>Código de seguridad</span><span class="codigo-seguridad">${esc(s.codigo_seguridad)}</span></div>
-        <div style="margin-top:6px">Debe ser igual al que te mostró ${esc(nombreHost)}. Si no coincide, no sigas.</div>
-      </div>
-    </div>`;
   let cuerpo = "";
   if (s.estado === "CREADO" || s.estado === "FONDEANDO") {
-    cuerpo = `<div class="aviso info">Este sobre todavía se está llenando entre la familia (${fmtUSD(s.total_recaudado_usd)} de ${fmtUSD(s.meta_usd)}). Te avisaremos por WhatsApp cuando esté listo.</div>`;
+    cuerpo = `<div class="aviso info">Este sobre todavía se está llenando. Te avisaremos por WhatsApp cuando esté listo.</div>`;
+  } else if (s.estado === "DEVUELTO_TOTAL" || s.estado === "FINALIZADO") {
+    cuerpo = `<div class="aviso alerta">Este sobre ya no está disponible: ${s.estado === "DEVUELTO_TOTAL" ? "se canceló o nadie lo abrió a tiempo y volvió a quien lo envió" : "ya se usó por completo"}.</div>`;
   } else if (R.paso === "boveda") cuerpo = htmlBoveda();
+  else if (R.paso === "identidad") cuerpo = htmlIdentidad();
   else if (R.paso === "codigo") cuerpo = htmlCodigo();
   else cuerpo = htmlInicio();
-  raiz.innerHTML = `<div class="seccion">${cab}${cuerpo}</div>`;
+  raiz.innerHTML = `<div class="seccion">${cabecera()}${cuerpo}</div>`;
   conectar();
 }
 
+const barraSesion = () => `<div class="sesion-barra"><span>${ico("lock", "mini")} Sesión segura</span><span>Termina en <b id="sesion-t">${mmss(Math.max(0, Math.round((R.sesionHasta - Date.now()) / 1000)))}</b></span></div>`;
+
 function htmlInicio() {
   const s = R.sobre;
-  if (s.estado === "DEVUELTO_TOTAL") return `<div class="aviso alerta">Este sobre venció sin reclamarse y volvió a quien lo envió.</div>`;
   return `
     <div class="tarjeta pila">
       <b style="font-weight:600;font-size:16px">Para abrirlo no necesitas banco ni app</b>
-      <div class="chico" style="color:var(--t-muted)">Te mandamos un código por SMS al celular que indicó ${esc(s.creador.nombre.split(" ")[0])}, el que termina en <b>${esc(s.destinatario_telefono_mask)}</b>.</div>
+      <div class="chico" style="color:var(--t-muted)">Te enviamos un código al celular que dejó ${esc(nombreHost())}${s.destinatario_telefono_mask ? `, el que termina en <b>${esc(s.destinatario_telefono_mask)}</b>` : ""}.</div>
+      <div class="chips"><span class="chip activo">SMS</span><span class="chip" style="opacity:.5" title="Próximamente">Correo · próximamente</span></div>
       ${R.error ? `<p class="error">${esc(R.error)}</p>` : ""}
-      <button class="btn bloque grande-btn" id="btn-otp" ${R.ocupado ? "disabled" : ""}>Enviar código SMS</button>
-      <div class="chico" style="color:var(--t-muted)">Si alguien te reenvió este link, el código no te llega a ti: solo al dueño del sobre.</div>
-    </div>`;
+      <button class="btn bloque grande-btn" id="btn-otp" ${R.ocupado ? "disabled" : ""}>Enviar código por SMS</button>
+    </div>
+    <div class="aviso-seguro">${ico("shield")}<span>Belo nunca te pide códigos por llamada ni por mensaje. Solo escríbelo aquí.</span></div>`;
 }
 
 function htmlCodigo() {
-  const s = R.sobre;
-  const ajeno = R.otp && ACTOR && R.otp.slug_destino_demo && R.otp.slug_destino_demo !== ACTOR;
   return `
-    <form class="tarjeta pila" id="form-codigo" autocomplete="off">
-      <div>Enviamos un código al teléfono que termina en <b>${esc(s.destinatario_telefono_mask)}</b>.</div>
-      ${ajeno ? `<div class="aviso peligro"><b>Este no es el celular del destinatario.</b> El código llegó al teléfono que termina en ${esc(s.destinatario_telefono_mask)}, no aquí. Un link reenviado no sirve sin ese código.</div>` : ""}
-      <label class="campo">Código de 6 dígitos<input class="codigo-otp" id="codigo" maxlength="6" inputmode="numeric" autocomplete="one-time-code" value="${esc(R.codigo)}" placeholder="······"></label>
-      ${s.requiere_documento ? `<label class="campo">Tu documento<input id="documento" value="${esc(R.documento)}" placeholder="Número de cédula"></label>` : ""}
+    <div class="tarjeta pila">
+      <b style="font-weight:600;font-size:16px">Escribe el código</b>
+      <div class="chico" style="color:var(--t-muted)">Te llegó por SMS al celular que termina en <b>${esc(R.mascara || "")}</b>.</div>
+      <input class="entrada codigo-otp" id="codigo" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="······" value="${esc(R.codigo)}">
+      ${R.requierePalabra ? `<label class="campo">La palabra de tu familia<input id="palabra" maxlength="40" autocomplete="off" placeholder="Por ejemplo, una fruta" value="${esc(R.palabra)}"></label>
+        <div class="chico" style="color:var(--t-muted)">Pedimos este dato extra porque algo se ve raro. Solo lo conocen ${esc(nombreHost())} y tú.</div>` : ""}
       ${R.error ? `<p class="error">${esc(R.error)}</p>` : ""}
-      <button class="btn bloque grande-btn ${R.codigo.length === 6 ? "pulso" : ""}" id="btn-verificar" ${R.ocupado ? "disabled" : ""}>Abrir mi sobre</button>
-      <button type="button" class="link-btn" id="btn-reenviar">Enviar otro código</button>
-    </form>`;
-}
-
-function htmlBoveda() {
-  const s = R.sobre;
-  const b = s.boveda;
-  const mon = monedaReceptor();
-  const disp = s.tramos.filter((t) => t.estado === "DISPONIBLE");
-  const venceDisp = disp.length ? disp.reduce((a, t) => (t.vence_en < a ? t.vence_en : a), disp[0].vence_en) : null;
-  const nombreHost = s.creador.nombre.split(" ")[0];
-  const estadoFinal = s.estado === "FINALIZADO"
-    ? `<div class="aviso ok" style="margin-bottom:12px">Usaste todo tu sobre. Gracias por confiar en Belo.</div>`
-    : s.estado === "DEVUELTO_TOTAL" ? `<div class="aviso alerta" style="margin-bottom:12px">Las cuotas vencieron sin guardarse y volvieron a ${esc(nombreHost)}.</div>` : "";
-  const semanas = s.tramos.map((t) => {
-    const detalle = {
-      ACEPTADO: `Guardada el ${fmtDiaCorto(t.procesado_en || t.habilitado_en)}`,
-      DISPONIBLE: `<span class="est">Lista para guardar</span> hasta el ${fmtDiaCorto(t.vence_en)}`,
-      PROGRAMADO: `Se libera el ${fmtDiaCorto(t.habilitado_en)}`,
-      DEVUELTO: `Venció el ${fmtDiaCorto(t.vence_en)} y volvió a ${esc(nombreHost)}`,
-    }[t.estado];
-    return `<div class="semana-fila ${t.estado}"><span>Semana ${t.indice_semana}</span><small>${detalle}</small><b>${fmtUSD(t.monto_usd)}</b></div>`;
-  }).join("");
-  const listo = b.disponible_hoy_usd > 0 ? `
-    <div class="bloque-boveda listo">
-      <h4>Lista para guardar esta semana</h4>
-      <div class="mediano">${fmtUSDT(b.disponible_hoy_usd)}</div>
-      <div class="equiv">Aprox. ${fmtLocal(aLocal(b.disponible_hoy_usd, mon), mon)}. Guárdala antes del ${fmtDia(venceDisp)} o vuelve a ${esc(nombreHost)}.</div>
-      <button class="btn bloque grande-btn exito" id="btn-aceptar" style="margin-top:12px" ${R.ocupado ? "disabled" : ""}>Guardar ${fmtUSD(b.disponible_hoy_usd)} en mi sobre</button>
-    </div>` : "";
-  return `
-    ${estadoFinal}
-    ${listo}
-    <div class="bloque-boveda guardado">
-      <h4>Guardado en tu sobre, en dólares digitales (USD₮)</h4>
-      <div class="grande">${fmtUSD(b.saldo_boveda_usd)}<span class="chico" style="color:var(--t-muted);font-weight:400;margin-left:6px">USD₮</span></div>
-      <div class="equiv">Aprox. ${fmtLocal(aLocal(b.saldo_boveda_usd, mon), mon)}. No vence y no pierde valor frente al peso.</div>
-      <button class="btn bloque grande-btn" id="btn-sacar" style="margin-top:12px" ${b.saldo_boveda_usd > 0 ? "" : "disabled"}>Sacar plata</button>
-    </div>
-    ${R.sacar ? htmlSacar() : ""}
-    ${R.recibo ? htmlRecibo() : ""}
-    <div class="bloque-boveda linea-t">
-      <h4>Tus cuotas</h4>
-      ${semanas}
-      <label class="switch" style="margin-top:12px">Avisarme por WhatsApp cada semana<input type="checkbox" id="sw-recordatorio" ${s.recordatorio_receptor_activo ? "checked" : ""}></label>
-    </div>
-    ${(s.retiros || []).length ? `<div class="tarjeta"><b class="chico" style="color:var(--t-muted);font-weight:500">Lo que has sacado</b>${s.retiros.map((r) => `
-      <div class="fila entre" style="padding:8px 0;border-top:1px solid var(--t-border)">
-        <div><div style="font-size:13.5px">${SALIDAS[r.riel_salida].nombre}</div><div class="chico" style="color:var(--t-muted)">${esc(r.destino_detalle)}</div></div>
-        <div style="text-align:right"><div style="font-size:13.5px">${fmtLocal(r.monto_local_entregado, r.moneda_destino)}</div><div class="chico" style="color:var(--t-muted)">salieron ${fmtUSD(r.monto_usd_descontado)}</div></div></div>`).join("")}</div>` : ""}
-    ${R.error ? `<p class="error">${esc(R.error)}</p>` : ""}
-    <div class="chico" style="text-align:center;margin-top:6px;color:var(--t-muted)">Vuelve a este mismo link cuando quieras: tu plata sigue aquí.</div>`;
-}
-
-// Todas las formas de sacar que Belo soporta. Las que no sirven para tu billetera se ven apagadas, con el motivo.
-function salidasDisponibles() {
-  const moneda = R.yo?.moneda_local || "COP";
-  return Object.keys(SALIDAS).map((k) => {
-    let motivo = "";
-    if (k === "LLAVE_BRE_B" && moneda !== "COP") motivo = "Bre-B paga en pesos colombianos";
-    if (k === "PIX" && moneda !== "BRL") motivo = "Pix paga en reales; tu billetera es en pesos";
-    return { k, motivo };
-  });
-}
-
-function htmlSacar() {
-  const b = R.sobre.boveda;
-  const op = salidasDisponibles();
-  const validas = op.filter((o) => !o.motivo).map((o) => o.k);
-  if (!R.rielSalida || !validas.includes(R.rielSalida)) R.rielSalida = validas[0];
-  if (R.montoSalida === null) R.montoSalida = Math.min(b.saldo_boveda_usd, 10);
-  const sub = {
-    LLAVE_BRE_B: `A tu llave ${esc(R.yo?.identificador_riel || "Bre-B")}. Sin comisión`,
-    PIX: "A tu clave Pix. Sin comisión",
-    EFECTIVO_CORRESPONSAL: "Recibes un PIN para cobrar en un corresponsal. Comisión de 1 %",
-    A_MI_BELOTAG: R.yo?.tiene_cuenta_belo ? `A tu cuenta ${esc(R.yo.belotag)}. Sin comisión` : "Se crea tu cuenta Belo gratis. Sin comisión",
-  };
-  return `
-    <form class="tarjeta pila" id="form-sacar" autocomplete="off" style="border-color:var(--t-primary)">
-      <div class="fila entre"><b style="font-size:16px;font-weight:600">Sacar plata</b><button type="button" class="btn-icono" id="btn-cerrar-sacar" aria-label="Cerrar">${ico("close")}</button></div>
-      <label class="campo">Cuántos dólares quieres sacar (tienes ${fmtUSD(b.saldo_boveda_usd)})
-        <input id="monto-salida" type="number" min="0.01" step="0.01" max="${b.saldo_boveda_usd}" value="${R.montoSalida}"></label>
-      <div class="chips">${[5, 10, 20].filter((v) => v <= b.saldo_boveda_usd).map((v) => `<button type="button" class="chip" data-rapido="${v}">$${v}</button>`).join("")}<button type="button" class="chip" data-rapido="${b.saldo_boveda_usd}">Todo</button></div>
-      <div class="etiqueta" style="margin-top:4px">A dónde</div>
-      <div class="opciones-riel">${op.map(({ k, motivo }) => `
-        <button type="button" class="opcion-riel ${R.rielSalida === k ? "activo" : ""}" data-salida="${k}" ${motivo ? "disabled" : ""}>
-          ${marcaRiel(SALIDAS[k].marca)}<span><b>${SALIDAS[k].nombre}</b><small>${motivo || sub[k]}</small></span></button>`).join("")}</div>
-      <div id="cot-salida"></div>
-      <button class="btn bloque grande-btn" id="btn-confirmar-sacar" ${R.ocupado ? "disabled" : ""}>Confirmar</button>
-    </form>`;
-}
-
-function htmlRecibo() {
-  const r = R.recibo;
-  const efectivo = r.riel_salida === "EFECTIVO_CORRESPONSAL";
-  return `
-    <div class="recibo" style="margin-bottom:12px">
-      <div class="fila entre"><b>Listo</b><button type="button" class="link-btn" id="btn-cerrar-recibo">Cerrar</button></div>
-      <div class="linea"><span>Salió de tu sobre</span><b>${fmtUSDT(r.monto_usd_descontado)}</b></div>
-      ${r.comision_usd > 0 ? `<div class="linea"><span>Comisión del corresponsal</span><b>${fmtUSD(r.comision_usd)}</b></div>` : ""}
-      <div class="linea"><span>Recibes</span><b>${fmtLocal(r.monto_local_entregado, r.moneda_destino)}</b></div>
-      <div class="linea"><span>Destino</span><b>${esc(r.destino_detalle)}</b></div>
-      ${efectivo ? `<div style="text-align:center;margin-top:10px">
-        <div class="chico" style="color:var(--t-muted)">Muestra este PIN en cualquier corresponsal</div>
-        <div class="codigo-seguridad" style="font-size:22px;margin:8px 0">${esc(r.pin_efectivo)}</div>
-        <div style="display:grid;place-items:center">${QR.svg(r.pin_efectivo, { tam: 130 })}</div></div>` : ""}
+      <button class="btn bloque grande-btn" id="btn-verificar" ${R.ocupado ? "disabled" : ""}>Continuar</button>
+      <button class="link-btn" id="btn-reenviar" type="button">Enviar otro código</button>
     </div>`;
 }
 
-let tCot = null;
-function cotizarSalida() {
-  clearTimeout(tCot);
-  tCot = setTimeout(async () => {
-    const el = document.getElementById("cot-salida");
-    if (!el) return;
-    const m = Number(R.montoSalida);
-    if (!m || m <= 0) { el.innerHTML = `<div class="aviso info chico">Escribe cuánto quieres sacar.</div>`; return; }
-    try {
-      const c = await api(`/cotizar/retiro?riel_salida=${R.rielSalida}&monto_usd=${m}`);
-      R.cotSalida = c;
-      const quedan = Math.max(0, R.sobre.boveda.saldo_boveda_usd - m);
-      el.innerHTML = `<div class="resumen">
-        <div class="linea neg"><span>Salen de tu sobre</span><b>-${fmtUSD(c.monto_usd_descontado)}</b></div>
-        <div class="linea"><span>Comisión</span><b>${c.comision_usd > 0 ? fmtUSD(c.comision_usd) : "$0.00"}</b></div>
-        <div class="linea pos"><span>Recibes</span><b>${fmtLocal(c.monto_local_entregado, c.moneda_destino)}</b></div>
-        <div class="linea"><span>Te quedan guardados en USD₮</span><b>${fmtUSD(quedan)}</b></div></div>`;
-    } catch (e) { el.innerHTML = `<div class="aviso peligro chico">${esc(e.message)}</div>`; }
-  }, 150);
+const TIPOS_DOC = [["CC", "Cédula de ciudadanía"], ["CE", "Cédula de extranjería"], ["PASAPORTE", "Pasaporte"], ["DNI", "DNI"], ["CPF", "CPF"]];
+
+function htmlIdentidad() {
+  const d = R.ident || {};
+  const ok = (v) => (v && String(v).trim().length >= 1);
+  const campo = (id, rotulo, valor, extra = "") => `<div class="campo-flotante ${R.errorCampo === id ? "invalido" : ""}"><small>${rotulo}</small><input id="${id}" value="${esc(valor || "")}" ${extra}>${ok(valor) ? `<span class="marca-ok">${ico("checkc")}</span>` : ""}</div>`;
+  const seg = Math.max(0, Math.round((R.sesionHasta - Date.now()) / 1000));
+  return `
+    <div class="tarjeta pila">
+      <b style="font-weight:600;font-size:17px">Completa los siguientes datos</b>
+      <div class="chico" style="color:var(--t-muted)">Debemos confirmar que eres tú antes de mostrarte el monto. Tus datos ya están guardados: solo revísalos.</div>
+      ${campo("f-nombres", "Nombres", d.nombres)}
+      ${campo("f-apellidos", "Apellidos", d.apellidos)}
+      <div class="campo-flotante"><small>Tipo de documento</small><select id="f-tipo">${TIPOS_DOC.map(([v, t]) => `<option value="${v}" ${d.tipo_documento === v ? "selected" : ""}>${t}</option>`).join("")}</select><span class="flecha">${ico("chevDown", "mini")}</span></div>
+      ${campo("f-documento", "Número de documento", d.documento, 'inputmode="numeric"')}
+      ${campo("f-correo", "Correo electrónico (opcional)", d.correo, 'type="email"')}
+      <div class="captcha"><button type="button" id="captcha-check" aria-pressed="${R.captcha}">${R.captcha ? ico("check") : ""}</button><span>No soy un robot</span><small>Verificación<br>simulada</small></div>
+      ${R.error ? `<p class="error">${esc(R.error)}</p>` : ""}
+      <button class="btn bloque grande-btn btn-timer" id="btn-identidad" ${R.captcha && !R.ocupado ? "" : "disabled"}><span>Confirmar mi identidad</span><small>Tiempo restante <span id="sesion-t">${mmss(seg)}</span></small></button>
+    </div>
+    <div class="aviso-seguro">${ico("shield")}<span>El documento debe ser el que ${esc(nombreHost())} indicó al enviarte el sobre. Si no coincide, no se abre.</span></div>`;
+}
+
+// ═════════════════════ la bóveda ═════════════════════
+
+function htmlBoveda() {
+  const s = R.sobre, b = s.boveda, mon = monedaReceptor();
+  const liberado = s.tramos.filter((t) => t.estado === "LIBERADO").reduce((a, t) => a + t.monto_usd, 0);
+  const filas = s.tramos.map((t) => `<div class="semana-fila ${t.estado}"><span>Cuota ${t.indice_semana}</span><b>${fmtUSD(t.monto_usd)}</b><small>${t.estado === "LIBERADO" ? `Liberada el ${fmtDiaCorto(t.procesado_en || t.habilitado_en)}. Es tuya.` : t.estado === "PROGRAMADO" ? `Se libera el ${fmtDia(t.habilitado_en)}` : "Cancelada por quien la envió"}</small></div>`).join("");
+  return `
+    ${barraSesion()}
+    <div class="bloque-boveda guardado">
+      <h4>Disponible para ti ahora</h4>
+      <div class="grande">${fmtUSD(b.saldo_boveda_usd)} <span class="chico" style="color:var(--t-muted)">USD₮</span></div>
+      <div class="equiv">Aprox. ${fmtLocal(aLocal(b.saldo_boveda_usd, mon), mon)} · lo liberado no vence${b.programado_futuro_usd > 0 ? ` · faltan ${fmtUSD(b.programado_futuro_usd)} por liberarse` : ""}</div>
+    </div>
+    ${s.tramos.length > 1 || b.programado_futuro_usd > 0 ? `<div class="tarjeta"><h3>Tus cuotas</h3>${filas}
+      <div class="chico" style="margin-top:8px;color:var(--t-muted)">${s.cancelable ? `${esc(nombreHost())} puede cancelar las cuotas que todavía no se liberan. Lo ya liberado es tuyo.` : "Este sobre es garantizado: nadie puede quitarte nada."}</div></div>` : ""}
+    ${R.recibo ? htmlReciboRetiro() : htmlRetiro()}
+    ${htmlAyuda()}
+    <div class="tarjeta"><label class="switch">Recordarme cada semana<input type="checkbox" id="sw-recordar" ${s.recordatorio_receptor_activo ? "checked" : ""}></label></div>
+    <div class="proxima-vez">${ico("face")}<div><b>La próxima vez entra con tu rostro</b>Sin códigos ni contraseñas. Próximamente.</div></div>`;
+}
+
+function htmlRetiro() {
+  const s = R.sobre, b = s.boveda;
+  const opciones = s.opciones_retiro || [];
+  if (b.saldo_boveda_usd <= 0) return `<div class="aviso info">Todavía no hay nada liberado para sacar. Cuando se libere la próxima cuota te avisamos.</div>`;
+  const sel = R.salida && opciones.includes(R.salida) ? R.salida : null;
+  const filas = opciones.map((k) => {
+    const o = SALIDAS[k];
+    return `<button type="button" class="opcion-riel ${sel === k ? "activo" : ""}" data-salida="${k}">${marcaRiel(o.marca)}<span><b>${o.nombre}</b><small>${o.sub}</small></span></button>`;
+  }).join("");
+  const sugerencia = sel === "EFECTIVO_CORRESPONSAL" && !R.yo?.tiene_cuenta_belo
+    ? `<div class="sugerencia"><b>Abre tu cuenta Belo, gratis</b><div class="chico">Con una cuenta puedes sacar a tu llave Bre-B sin comisión y guardar tus dólares donde quieras. No cuesta nada y toma un toque.</div>
+        <button type="button" class="btn bloque" id="btn-abrir-belo" style="margin-top:10px">Abrir mi cuenta Belo</button></div>` : "";
+  const cuenta = sel ? htmlRetiroDetalle(sel) : "";
+  return `<div class="tarjeta">
+    <h3>Sacar plata</h3>
+    <div class="chico" style="color:var(--t-muted);margin-bottom:8px">${R.yo?.tiene_cuenta_belo ? "Elige a dónde quieres sacarla." : "Sin cuenta Belo, la única forma de sacarla es en efectivo."}</div>
+    <div class="opciones-riel">${filas}</div>
+    ${sugerencia}${cuenta}
+  </div>`;
+}
+
+function htmlRetiroDetalle(sel) {
+  const b = R.sobre.boveda;
+  const monto = R.monto ?? b.saldo_boveda_usd;
+  const c = R.cot;
+  const cuenta = c ? `<div class="sesion-barra" style="margin:8px 0 0"><span>Precio fijo por</span><b id="cuenta-atras">${mmss(Math.max(0, Math.round((R.cotHasta - Date.now()) / 1000)))}</b></div>` : "";
+  const resumen = c ? `<div class="resumen" style="margin-top:10px">
+      <div class="linea neg"><span>Sale de tu sobre</span><b>−${fmtUSD(c.monto_usd_descontado)}</b></div>
+      ${c.comision_usd > 0 ? `<div class="linea aviso-fila"><span>Comisión del corresponsal (1 %)</span><b>−${fmtUSD(c.comision_usd)}</b></div>` : `<div class="linea"><span>Comisión</span><b>$0.00</b></div>`}
+      <div class="linea pos"><span>${sel === "EFECTIVO_CORRESPONSAL" ? "Recibes en efectivo" : "Recibes"}</span><b>${c.moneda_destino === "USD" ? fmtUSD(c.monto_local_entregado) : fmtLocal(c.monto_local_entregado, c.moneda_destino)}</b></div></div>${cuenta}` : "";
+  const confirmar = R.confirmando && c
+    ? `<div class="aviso alerta" style="margin-top:10px">Vas a sacar ${fmtUSD(c.monto_usd_descontado)}. ${sel === "EFECTIVO_CORRESPONSAL" ? "Te damos un PIN para cobrarlo en un corresponsal." : "Se envía ahora."} ¿Confirmas?</div>
+       <div class="fila" style="margin-top:10px"><button class="btn bloque suave" type="button" id="btn-cancelar-sacar">Volver</button><button class="btn bloque" type="button" id="btn-confirmar-sacar" ${R.ocupado ? "disabled" : ""}>Sí, sacar</button></div>`
+    : `<button class="btn bloque grande-btn" type="button" id="btn-sacar" style="margin-top:12px" ${c && !R.ocupado ? "" : "disabled"}>Sacar ${c ? fmtUSD(c.monto_usd_descontado) : ""}</button>`;
+  return `<label class="campo" style="margin-top:12px">Cuánto sacas (USD₮, máximo ${fmtUSD(b.saldo_boveda_usd)})<input id="monto-retiro" type="number" min="0.01" max="${b.saldo_boveda_usd}" step="0.01" value="${monto}"></label>
+    <div id="detalle-retiro">${resumen}</div>${R.error ? `<p class="error" style="margin-top:8px">${esc(R.error)}</p>` : ""}${confirmar}`;
+}
+
+function htmlReciboRetiro() {
+  const r = R.recibo.retiro;
+  const efectivo = r.riel_salida === "EFECTIVO_CORRESPONSAL";
+  return `<div class="recibo">
+    <div class="fila entre" style="margin-bottom:6px"><b>${efectivo ? "Listo para cobrar" : "Retiro enviado"}</b><span class="chico" style="color:var(--t-muted)">${SALIDAS[r.riel_salida].nombre}</span></div>
+    ${efectivo ? `<div style="text-align:center;margin:8px 0"><div class="chico" style="color:var(--t-muted)">Tu PIN de cobro</div><span class="codigo-seguridad" style="font-size:22px;letter-spacing:.2em">${esc(r.pin_efectivo)}</span><div class="chico" style="margin-top:6px;color:var(--t-muted)">Muéstralo en un corresponsal con tu documento.</div></div>` : ""}
+    <div class="linea"><span>Sacaste</span><b>${fmtUSD(r.monto_usd_descontado)}</b></div>
+    <div class="linea"><span>Comisión</span><b>${fmtUSD(r.comision_usd)}</b></div>
+    <div class="linea"><span>${efectivo ? "Recibes en efectivo" : "Recibiste"}</span><b>${r.moneda_destino === "USD" ? fmtUSD(r.monto_local_entregado) : fmtLocal(r.monto_local_entregado, r.moneda_destino)}</b></div>
+    <button class="btn bloque suave" type="button" id="btn-otro-retiro" style="margin-top:10px">Hacer otro retiro</button>
+  </div>`;
+}
+
+const PREGUNTAS = ["¿Qué son los dólares digitales?", "¿Cuánto me llega en pesos?", "¿Cómo saco la plata?", "¿Es seguro?", "¿Me cobran algo?"];
+
+function htmlAyuda() {
+  return `<div class="tarjeta"><h3>Pregúntale a Belo</h3>
+    <div class="pregunta-chips">${PREGUNTAS.map((q) => `<button type="button" class="chip" data-pregunta="${esc(q)}">${esc(q)}</button>`).join("")}</div>
+    <form class="fila" id="form-ayuda"><input class="entrada" id="ayuda-libre" placeholder="Escribe tu pregunta" maxlength="300" value="${esc(R.ayudaLibre)}"><button class="btn chico" type="submit">Preguntar</button></form>
+    ${R.ayuda ? `<div class="respuesta-belo">${esc(R.ayuda.respuesta)}<div style="margin-top:8px"><button type="button" class="btn chico suave" id="btn-escuchar">${ico("speaker", "mini")} Escuchar</button></div></div>` : ""}</div>`;
+}
+
+// ═════════════════════ acciones ═════════════════════
+
+async function accion(fn) {
+  R.ocupado = true; R.error = "";
+  try { await fn(); } catch (e) { R.error = e.message; if (e.datos?.requiere_palabra) R.requierePalabra = true; }
+  R.ocupado = false;
+  pintar();
+}
+
+async function pedirCodigo() {
+  await accion(async () => {
+    const r = await api(`/sobres/${TOKEN}/otp`, { method: "POST" });
+    R.mascara = r.telefono_mask; R.requierePalabra = R.requierePalabra || r.requiere_palabra; R.paso = "codigo"; R.error = "";
+    avisarSimulador("otp", { mascara: r.telefono_mask, ajeno: !!ACTOR && !!r.slug_destino_demo && r.slug_destino_demo !== ACTOR });
+  });
+}
+
+async function verificarCodigo() {
+  R.codigo = document.getElementById("codigo").value.trim();
+  const p = document.getElementById("palabra");
+  if (p) R.palabra = p.value.trim();
+  await accion(async () => {
+    const r = await api(`/sobres/${TOKEN}/verificar`, { method: "POST", body: { codigo: R.codigo, palabra: R.palabra || null } });
+    R.tok = r.token; Sesion.guardar(r.token, `s_${TOKEN}`);
+    R.sobre = r.sobre;
+    R.codigo = ""; R.palabra = "";
+    if (r.sobre.es_receptor) { R.yo = (await api("/me", { token: R.tok })).usuario; R.paso = "boveda"; }
+    else { R.paso = "identidad"; await cargarIdentidad(); }
+    fijarSesion();
+  });
+}
+
+async function confirmarIdentidad() {
+  const v = (id) => document.getElementById(id).value.trim();
+  const body = { nombres: v("f-nombres"), apellidos: v("f-apellidos"), tipo_documento: document.getElementById("f-tipo").value, documento: v("f-documento"), correo: v("f-correo") || null };
+  if (!body.nombres || !body.apellidos || !body.documento) { R.error = "Completa nombres, apellidos y documento"; return pintar(); }
+  await accion(async () => {
+    const r = await api(`/sobres/${TOKEN}/identidad`, { method: "POST", body, token: R.tok });
+    R.sobre = r.sobre; R.yo = r.usuario; R.paso = "boveda"; R.captcha = false; fijarSesion();
+    avisarSimulador("identidad");
+  });
+}
+
+async function cotizarRetiro() {
+  const s = R.sobre;
+  if (!R.salida) return;
+  const monto = Number(R.monto ?? s.boveda.saldo_boveda_usd);
+  const zona = document.getElementById("detalle-retiro");
+  if (!monto || monto <= 0 || monto > s.boveda.saldo_boveda_usd + 0.0001) { R.cot = null; if (zona) zona.innerHTML = `<div class="aviso info chico" style="margin-top:10px">Escribe un monto hasta ${fmtUSD(s.boveda.saldo_boveda_usd)}.</div>`; actualizarBotonSacar(); return; }
+  try {
+    R.cot = await api(`/cotizar/retiro?riel_salida=${R.salida}&monto_usd=${monto}`);
+    R.cotHasta = Date.now() + (R.cot.valida_seg || 900) * 1000;
+    R.error = "";
+    pintarDetalleRetiro();
+  } catch (e) { R.cot = null; if (zona) zona.innerHTML = `<div class="aviso peligro chico" style="margin-top:10px">${esc(e.message)}</div>`; }
+  actualizarBotonSacar();
+}
+
+function pintarDetalleRetiro() {
+  const zona = document.getElementById("detalle-retiro");
+  if (!zona) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = htmlRetiroDetalle(R.salida);
+  zona.innerHTML = tmp.querySelector("#detalle-retiro").innerHTML;
+}
+
+function actualizarBotonSacar() {
+  const b = document.getElementById("btn-sacar");
+  if (b) { b.disabled = !R.cot || R.ocupado; b.textContent = `Sacar ${R.cot ? fmtUSD(R.cot.monto_usd_descontado) : ""}`; }
+}
+
+async function sacar() {
+  if (Date.now() >= R.cotHasta) { await cotizarRetiro(); R.confirmando = false; return pintar(); }
+  const detalle = R.salida === "LLAVE_BRE_B" ? (R.yo.identificador_riel || R.yo.telefono) : R.salida === "PIX" ? (R.yo.identificador_riel || R.yo.telefono) : null;
+  await accion(async () => {
+    const r = await api(`/sobres/${TOKEN}/retirar`, { method: "POST", token: R.tok, body: { monto_usd: R.cot.monto_usd_descontado, riel_salida: R.salida, destino_detalle: detalle, cotizacion: R.cot.cotizacion } });
+    R.recibo = r; R.sobre = r.sobre; R.yo = r.usuario; R.confirmando = false; R.cot = null; R.monto = null;
+    const ruta = `${SALIDAS[r.retiro.riel_salida].nombre}`;
+    avisarSimulador("retiro", { monto: r.retiro.monto_usd_descontado, ruta });
+  });
+}
+
+async function abrirCuenta() {
+  await accion(async () => {
+    const r = await api(`/sobres/${TOKEN}/abrir-cuenta-belo`, { method: "POST", token: R.tok });
+    R.sobre = r.sobre; R.yo = r.usuario; R.salida = null; R.cot = null; R.confirmando = false;
+    toast(`Listo, tu cuenta Belo es ${r.belotag}`, "ok");
+    avisarSimulador("cuenta-belo", { belotag: r.belotag });
+  });
+}
+
+async function preguntar(texto) {
+  if (!texto.trim()) return;
+  try { R.ayuda = await api("/asistente/preguntar", { method: "POST", token: R.tok, body: { token: TOKEN, pregunta: texto } }); } catch (e) { R.ayuda = { respuesta: e.message }; }
+  R.ayudaLibre = "";
+  pintar();
 }
 
 function conectar() {
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
-  on("btn-otp", pedirOtp);
-  on("btn-reenviar", pedirOtp);
-  const fc = document.getElementById("form-codigo");
-  if (fc) fc.onsubmit = (ev) => { ev.preventDefault(); verificar(); };
+  on("btn-otp", pedirCodigo);
+  on("btn-reenviar", () => { R.codigo = ""; pedirCodigo(); });
+  on("btn-verificar", verificarCodigo);
+  on("btn-identidad", confirmarIdentidad);
+  on("captcha-check", () => { R.captcha = !R.captcha; pintar(); });
+  on("btn-abrir-belo", abrirCuenta);
+  on("btn-sacar", () => { R.confirmando = true; pintar(); });
+  on("btn-cancelar-sacar", () => { R.confirmando = false; pintar(); });
+  on("btn-confirmar-sacar", sacar);
+  on("btn-otro-retiro", () => { R.recibo = null; R.salida = null; pintar(); });
+  on("btn-escuchar", () => hablar(R.ayuda?.respuesta || ""));
+  raiz.querySelectorAll("[data-salida]").forEach((b) => (b.onclick = () => { R.salida = b.dataset.salida; R.cot = null; R.confirmando = false; R.error = ""; pintar(); cotizarRetiro(); }));
+  raiz.querySelectorAll("[data-pregunta]").forEach((b) => (b.onclick = () => preguntar(b.dataset.pregunta)));
+  const fa = document.getElementById("form-ayuda");
+  if (fa) fa.onsubmit = (ev) => { ev.preventDefault(); preguntar(document.getElementById("ayuda-libre").value); };
+  const m = document.getElementById("monto-retiro");
+  if (m) m.oninput = () => { R.monto = m.value; R.confirmando = false; clearTimeout(R.tm); R.tm = setTimeout(cotizarRetiro, 250); };
   const c = document.getElementById("codigo");
-  if (c) { c.oninput = () => (R.codigo = c.value.trim()); if (!R.codigo) c.focus({ preventScroll: true }); }
-  const d = document.getElementById("documento");
-  if (d) d.oninput = () => (R.documento = d.value);
-  on("btn-aceptar", aceptar);
-  on("btn-sacar", () => { R.sacar = true; R.recibo = null; R.montoSalida = null; pintar(); cotizarSalida(); });
-  on("btn-cerrar-sacar", () => { R.sacar = false; pintar(); });
-  on("btn-cerrar-recibo", () => { R.recibo = null; pintar(); });
-  document.querySelectorAll("[data-salida]").forEach((b) => (b.onclick = () => { R.rielSalida = b.dataset.salida; pintar(); cotizarSalida(); }));
-  document.querySelectorAll("[data-rapido]").forEach((b) => (b.onclick = () => { R.montoSalida = Number(b.dataset.rapido); pintar(); cotizarSalida(); }));
-  const ms = document.getElementById("monto-salida");
-  if (ms) ms.oninput = () => { R.montoSalida = ms.value; cotizarSalida(); };
-  const fs = document.getElementById("form-sacar");
-  if (fs) { fs.onsubmit = (ev) => { ev.preventDefault(); sacar(); }; cotizarSalida(); }
-  const sw = document.getElementById("sw-recordatorio");
-  if (sw) sw.onchange = () => recordatorio(sw.checked);
+  if (c) { c.oninput = () => (R.codigo = c.value); c.onkeydown = (ev) => { if (ev.key === "Enter") verificarCodigo(); }; }
+  const sw = document.getElementById("sw-recordar");
+  if (sw) sw.onchange = async () => { try { const r = await api(`/sobres/${TOKEN}/recordatorios`, { method: "POST", token: R.tok, body: { actor: "RECEPTOR", activo: sw.checked } }); R.sobre = r.sobre; } catch (e) { toast(e.message, "error"); } };
 }
 
-async function pedirOtp() {
-  R.ocupado = true; R.error = "";
-  try {
-    R.otp = await api(`/sobres/${TOKEN}/otp`, { method: "POST" });
-    R.paso = "codigo";
-    R.codigo = "";
-    avisarSimulador("otp", { mascara: R.otp.telefono_mask, ajeno: !!(ACTOR && R.otp.slug_destino_demo && R.otp.slug_destino_demo !== ACTOR) });
-  } catch (e) { R.error = e.message; }
-  R.ocupado = false;
-  pintar();
-}
-
-async function verificar() {
-  R.ocupado = true; R.error = "";
-  try {
-    const r = await api(`/sobres/${TOKEN}/verificar`, { method: "POST", body: { codigo: R.codigo, documento: R.documento || null } });
-    R.tok = r.token;
-    Sesion.guardar(r.token, `s_${TOKEN}`);
-    R.yo = r.usuario;
-    R.sobre = r.sobre;
-    R.paso = "boveda";
-    avisarSimulador("verificado", {});
-  } catch (e) { R.error = e.message; }
-  R.ocupado = false;
-  pintar();
-}
-
-async function aceptar() {
-  R.ocupado = true; R.error = "";
-  try {
-    const r = await api(`/sobres/${TOKEN}/aceptar-tramo`, { method: "POST", token: R.tok, body: {} });
-    R.sobre = r.sobre;
-    avisarSimulador("aceptar", { monto: r.aceptado_usd });
-  } catch (e) { R.error = e.message; }
-  R.ocupado = false;
-  pintar();
-}
-
-async function sacar() {
-  R.ocupado = true; R.error = "";
-  try {
-    const r = await api(`/sobres/${TOKEN}/retirar`, { method: "POST", token: R.tok, body: { monto_usd: Number(R.montoSalida), riel_salida: R.rielSalida } });
-    R.sobre = r.sobre;
-    R.yo = r.usuario;
-    R.recibo = r.retiro;
-    R.sacar = false;
-    const x = r.retiro;
-    const ruta = x.moneda_destino === "USD" ? `a ${R.yo.belotag}` : `recibe ${fmtLocal(x.monto_local_entregado, x.moneda_destino)}`;
-    avisarSimulador("retiro", { riel: x.riel_salida, monto: x.monto_usd_descontado, ruta });
-  } catch (e) { R.error = e.message; }
-  R.ocupado = false;
-  pintar();
-}
-
-async function recordatorio(activo) {
-  try {
-    const r = await api(`/sobres/${TOKEN}/recordatorios`, { method: "POST", token: R.tok, body: { actor: "RECEPTOR", activo } });
-    R.sobre = r.sobre;
-    toast(activo ? "Te avisaremos por WhatsApp cada semana" : "Avisos pausados");
-  } catch (e) { toast(e.message, "error"); }
-}
+// Cuentas regresivas: sesión de 15 minutos y precio fijo de cada retiro.
+setInterval(() => {
+  const t = document.getElementById("sesion-t");
+  if (t && R.tok) {
+    const resta = Math.round((R.sesionHasta - Date.now()) / 1000);
+    if (resta <= 0) {
+      Sesion.cerrar(`s_${TOKEN}`); R.tok = null; R.yo = null; R.paso = "inicio"; R.recibo = null;
+      R.error = "Tu sesión terminó por seguridad. Pide un código nuevo para seguir.";
+      cargar();
+      return;
+    }
+    t.textContent = mmss(resta);
+  }
+  const ca = document.getElementById("cuenta-atras");
+  if (ca && R.cot) {
+    const resta = Math.round((R.cotHasta - Date.now()) / 1000);
+    if (resta <= 0) { R.confirmando = false; cotizarRetiro().then(pintar); } else ca.textContent = mmss(resta);
+  }
+}, 1000);
 
 alMensajeSimulador(async (msg) => {
-  if (msg.tipo === "autocompletar-otp" && (!msg.token || msg.token === TOKEN)) {
-    if (R.paso !== "boveda") {
-      R.paso = "codigo";
-      R.codigo = msg.codigo;
-      R.error = "";
-      pintar();
-    }
-    return;
-  }
-  if (msg.tipo === "refrescar") {
-    const enEdicion = document.activeElement?.matches("input") || R.sacar;
+  if (msg.tipo === "autocompletar-otp") {
+    if (msg.token && msg.token !== TOKEN) return;
+    R.codigo = msg.codigo;
+    if (R.paso !== "codigo") { R.paso = "codigo"; R.mascara = R.mascara || R.sobre?.destinatario_telefono_mask; }
+    pintar();
+    const c = document.getElementById("codigo");
+    if (c) c.value = msg.codigo;
+  } else if (msg.tipo === "refrescar") {
+    if (document.activeElement?.matches("input, select")) return;
     try {
       const s = await api(`/sobres/${TOKEN}`, { token: R.tok });
-      const firma = (x) => JSON.stringify([x.estado, x.boveda, x.tramos.map((t) => [t.estado, Math.round(t.segundos_para_habilitar / 3600), Math.round(t.segundos_para_vencer / 3600)]), x.recordatorio_receptor_activo]);
+      const firma = (x) => JSON.stringify([x?.estado, x?.boveda, (x?.tramos || []).map((t) => t.estado), x?.protegido]);
       const cambio = firma(s) !== firma(R.sobre);
       R.sobre = s;
-      if (R.tok && !s.es_receptor) { Sesion.cerrar(`s_${TOKEN}`); R.tok = null; R.paso = "inicio"; }
-      if (cambio && !enEdicion) pintar();
+      if (cambio && !R.confirmando) pintar();
     } catch {}
   }
 });
 
-cargar().then(() => avisarSimulador("listo"));
+cargar();

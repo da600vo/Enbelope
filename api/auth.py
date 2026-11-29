@@ -14,7 +14,7 @@ from fastapi import Depends, Header, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .config import OTP_MAX_INTENTOS, OTP_TTL_MIN, SESION_TTL_HORAS
+from .config import OTP_MAX_INTENTOS, OTP_TTL_MIN, SESION_PORTADOR_MIN, SESION_TTL_HORAS
 from .db import get_db
 from .logica import ahora
 from .models import Otp, Sesion, Usuario
@@ -102,17 +102,20 @@ def validar_otp(db: Session, telefono: str, sobre_id: int | None, codigo: str) -
 # ───────────────────────── sesiones ─────────────────────────
 
 
-def crear_sesion(db: Session, usuario: Usuario, alcance: str, sobre_id: int | None = None) -> str:
+def crear_sesion(db: Session, usuario: Usuario, alcance: str, sobre_id: int | None = None, nivel: int | None = None) -> str:
+    """BELO_APP dura días y entra con nivel 2; PORTADOR_BOVEDA dura 15 minutos y empieza en nivel 1 (solo código SMS)."""
     if alcance == "BELO_APP" and not usuario.tiene_cuenta_belo:
         raise HTTPException(403, "Esta persona no tiene cuenta Belo")
     token = secrets.token_urlsafe(32)
+    duracion = timedelta(minutes=SESION_PORTADOR_MIN) if alcance == "PORTADOR_BOVEDA" else timedelta(hours=SESION_TTL_HORAS)
     db.add(
         Sesion(
             token_hash=sha256(token),
             usuario_id=usuario.id,
             alcance=alcance,
             sobre_id_acotado=sobre_id,
-            expira_en=ahora(db) + timedelta(hours=SESION_TTL_HORAS),
+            nivel=nivel if nivel is not None else (2 if alcance == "BELO_APP" else 1),
+            expira_en=ahora(db) + duracion,
         )
     )
     return token
@@ -130,6 +133,8 @@ class Contexto:
     usuario: Usuario
     alcance: str
     sobre_id_acotado: int | None
+    nivel: int = 2
+    sesion: Sesion | None = None
 
 
 def _contexto(db: Session, authorization: str | None) -> Contexto | None:
@@ -142,7 +147,7 @@ def _contexto(db: Session, authorization: str | None) -> Contexto | None:
     usuario = db.get(Usuario, sesion.usuario_id)
     if usuario is None:
         return None
-    return Contexto(usuario=usuario, alcance=sesion.alcance, sobre_id_acotado=sesion.sobre_id_acotado)
+    return Contexto(usuario=usuario, alcance=sesion.alcance, sobre_id_acotado=sesion.sobre_id_acotado, nivel=sesion.nivel, sesion=sesion)
 
 
 def contexto_opcional(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> Contexto | None:

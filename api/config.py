@@ -27,6 +27,8 @@ OTP_TTL_MIN = int(os.getenv("OTP_TTL_MIN", "10"))
 OTP_MAX_INTENTOS = int(os.getenv("OTP_MAX_INTENTOS", "5"))
 # En horas del reloj virtual: 30 días para que la máquina del tiempo (+7/+14 días) no expulse a nadie.
 SESION_TTL_HORAS = int(os.getenv("SESION_TTL_HORAS", str(24 * 30)))
+# Quien abre un sobre sin cuenta Belo tiene 15 minutos de sesión (como las páginas de pago); para volver pide otro código.
+SESION_PORTADOR_MIN = int(os.getenv("SESION_PORTADOR_MIN", "15"))
 
 # Cada cuántos segundos el proceso de fondo revisa tramos por liberar/vencer y vacas vencidas.
 VENCIMIENTO_INTERVALO_SEG = int(os.getenv("VENCIMIENTO_INTERVALO_SEG", "5"))

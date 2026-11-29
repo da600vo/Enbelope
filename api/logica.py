@@ -1,11 +1,13 @@
-"""Motor transaccional: reloj virtual, máquina de estados, tramos semanales, aportes multimoneda,
-bóveda persistente, retiros parciales, recordatorios y clawback.
+"""Motor transaccional: reloj virtual, máquina de estados, cuotas que se liberan, aportes multimoneda,
+bóveda persistente, retiros, reembolsos a quien aportó, cancelación y chequeos de seguridad.
 
 Convenciones:
 - Nadie llama datetime.now() fuera de `ahora(db)`: todo el sistema vive en el reloj virtual.
 - Las funciones que mueven plata esperan la fila del sobre bloqueada (SELECT ... FOR UPDATE) y
   bloquean ellas mismas a los usuarios que tocan. El llamador hace commit al final.
 - Cada cambio de un bolsillo deja un asiento en `movimientos`.
+- Liberar no es cobrar: una cuota liberada ya es del destinatario y no vence. El remitente solo puede cancelar
+  lo que todavía no se liberó (y solo si el sobre es «cancelable»), o todo mientras nadie lo haya abierto.
 """
 import re
 import secrets
@@ -30,7 +32,11 @@ from .models import (
     MensajeDemo,
     ModoFondeo,
     Movimiento,
+    Otp,
+    ParticipanteSobre,
+    Relacion,
     RetiroBoveda,
+    Sesion,
     Sobre,
     TramoSobre,
     Usuario,
@@ -38,15 +44,18 @@ from .models import (
 from .rates import q
 
 CERO = Decimal("0.00")
+CENT = Decimal("0.01")
+LIMITE_PRIMER_ENVIO = Decimal("200")  # hasta que el destinatario abre un sobre tuyo por primera vez
 
 
 class ErrorNegocio(Exception):
-    """Regla de negocio violada. `codigo` es el status HTTP sugerido."""
+    """Regla de negocio violada. `codigo` es el status HTTP sugerido; `extra` viaja junto al detalle."""
 
-    def __init__(self, mensaje: str, codigo: int = 409):
+    def __init__(self, mensaje: str, codigo: int = 409, **extra):
         super().__init__(mensaje)
         self.mensaje = mensaje
         self.codigo = codigo
+        self.extra = extra
 
 
 # ───────────────────────── reloj virtual ─────────────────────────
@@ -107,6 +116,11 @@ def nuevo_codigo_seguridad() -> str:
     return f"{secrets.choice(_EMOJIS)} {secrets.choice(_PALABRAS)}-{secrets.randbelow(90) + 10}"
 
 
+def normalizar_palabra(texto: str | None) -> str:
+    """'🐢 MANGO-42' → 'MANGO42'. Sirve para comparar lo que escribe una persona."""
+    return "".join(c for c in (texto or "").upper() if c.isalnum() and c.isascii())
+
+
 def fmt_usd(x: Decimal) -> str:
     return f"${q(x):,.2f} USD₮"
 
@@ -119,7 +133,9 @@ def fmt_local(x: Decimal, moneda: str) -> str:
     dec = int((x - entero) * 100)
     miles = f"{entero:,}".replace(",", ".")
     txt = miles if dec == 0 else f"{miles},{dec:02d}"
-    return f"R$ {txt}" if moneda == "BRL" else f"${txt} {moneda}"
+    if moneda == "BRL":
+        return f"R$ {txt}"
+    return f"€ {txt}" if moneda == "EUR" else f"${txt} {moneda}"
 
 
 _MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
@@ -132,26 +148,32 @@ def fmt_fecha(d: datetime) -> str:
     return f"{d.day} {_MESES[d.month - 1]}"
 
 
+_PREFIJO_MONEDA = {"+57": "COP", "+55": "BRL", "+54": "ARS", "+52": "MXN", "+56": "CLP", "+51": "PEN", "+591": "BOB", "+34": "EUR"}
+
+
 def moneda_de_telefono(db: Session, telefono: str) -> str:
     u = db.execute(select(Usuario).where(Usuario.telefono == telefono)).scalar_one_or_none()
-    if u is not None:
-        return u.moneda_local if u.moneda_local in rates.TASAS else "USD"
-    return {"+57": "COP", "+55": "BRL"}.get(telefono[:3], "USD")
+    if u is not None and u.moneda_local in rates.MONEDAS:
+        return u.moneda_local
+    for pref in sorted(_PREFIJO_MONEDA, key=len, reverse=True):
+        if (telefono or "").startswith(pref):
+            return _PREFIJO_MONEDA[pref]
+    return "USD"
 
 
 def eq_local(monto_usd: Decimal, moneda: str) -> str:
     """' (aprox. $103.750 COP)' para quien recibe en moneda local; vacío si ya es en dólares."""
-    if moneda == "USD" or moneda not in rates.TASAS:
+    if moneda == "USD" or moneda not in rates.MONEDAS:
         return ""
-    return f" (aprox. {fmt_local(q(monto_usd * rates.TASAS[moneda]), moneda)})"
+    return f" (aprox. {fmt_local(q(monto_usd * rates.mid(moneda)), moneda)})"
 
 
 def nombre_sobre(sobre: Sobre) -> str:
-    return f"«{sobre.titulo}»" if sobre.titulo else ("tu vaca" if sobre.modo_fondeo == ModoFondeo.VACA else "tu sobre")
+    return f"«{sobre.titulo}»" if sobre.titulo else ("tu fondo" if sobre.modo_fondeo == ModoFondeo.VACA else "tu sobre")
 
 
 def mayus(texto: str) -> str:
-    """Primera letra visible en mayúscula sin tocar el resto (str.capitalize() bajaría «Mercado» a «mercado»)."""
+    """Primera letra visible en mayúscula sin tocar el resto."""
     for i, c in enumerate(texto):
         if c.isalpha():
             return texto[:i] + c.upper() + texto[i + 1:]
@@ -160,6 +182,14 @@ def mayus(texto: str) -> str:
 
 def primer_nombre(nombre: str | None) -> str:
     return (nombre or "").split(" ")[0] or "Alguien"
+
+
+def enmascarar_nombre(nombre: str | None) -> str:
+    """'Gladys Castro' → 'Gladys C*****' (como muestra Bre-B antes de confirmar)."""
+    partes = (nombre or "").split()
+    if not partes:
+        return ""
+    return " ".join([partes[0]] + [p[0] + "*" * max(2, len(p) - 1) for p in partes[1:]])
 
 
 def bloquear_usuario(db: Session, usuario_id: int) -> Usuario:
@@ -172,10 +202,12 @@ def bloquear_sobre(db: Session, sobre_id: int) -> Sobre:
 
 def tramos_de(db: Session, sobre_id: int) -> list[TramoSobre]:
     return list(
-        db.execute(select(TramoSobre).where(TramoSobre.sobre_id == sobre_id).order_by(TramoSobre.indice_semana))
-        .scalars()
-        .all()
+        db.execute(select(TramoSobre).where(TramoSobre.sobre_id == sobre_id).order_by(TramoSobre.indice_semana)).scalars().all()
     )
+
+
+def participantes_de(db: Session, sobre_id: int) -> list[ParticipanteSobre]:
+    return list(db.execute(select(ParticipanteSobre).where(ParticipanteSobre.sobre_id == sobre_id).order_by(ParticipanteSobre.id)).scalars().all())
 
 
 # ───────────────────────── libro contable ─────────────────────────
@@ -274,12 +306,7 @@ def whatsapp_receptor(db: Session, sobre: Sobre, texto: str, t: datetime, con_li
     """personal=True: lo escribe el Host desde su WhatsApp. Si no, es el aviso automático de Belo."""
     host = db.get(Usuario, sobre.creador_id)
     enviar_mensaje(
-        db,
-        sobre.destinatario_telefono,
-        "Belo",
-        Canal.WHATSAPP,
-        texto,
-        t,
+        db, sobre.destinatario_telefono, "Belo", Canal.WHATSAPP, texto, t,
         url_accion=f"/s/{sobre.token_reclamo}" if con_link else None,
         sobre_token=sobre.token_reclamo,
         de=host if personal else None,
@@ -341,45 +368,103 @@ def convertir_a_belo(db: Session, usuario: Usuario, t: datetime, deseado: str | 
         return False
     usuario.belotag = generar_belotag(db, usuario, deseado)
     usuario.tiene_cuenta_belo = True
+    if usuario.moneda_local == "COP" and not usuario.identificador_riel:
+        usuario.identificador_riel = (usuario.telefono or "").removeprefix("+57")  # su llave Bre-B es su celular
+        usuario.riel_preferido = "BRE_B"
     est = _estado_sistema(db, lock=True)
     est.nuevos_belotags_captados += 1
     mover(db, usuario, Bolsillo.BELO_USD, CERO, "conversion_belotag", f"Abriste tu cuenta Belo {usuario.belotag}", t)
     enviar_mensaje(
         db, usuario.telefono, "Belo", Canal.BELO_PUSH,
-        f"Bienvenido a Belo, tu $belotag es {usuario.belotag}. Tus próximos aportes no pagan spread.", t,
+        f"Bienvenido a Belo, tu $belotag es {usuario.belotag}. Ya puedes sacar a tu llave Bre-B sin comisión.", t,
     )
     return True
+
+
+# ───────────────────────── relaciones, confianza y destinatarios ─────────────────────────
+
+
+def relacion_de(db: Session, remitente_id: int, telefono: str) -> Relacion | None:
+    return db.execute(select(Relacion).where(Relacion.remitente_id == remitente_id, Relacion.telefono_destino == telefono)).scalar_one_or_none()
+
+
+def info_destinatario(db: Session, host: Usuario, telefono: str) -> dict:
+    """Confirmación del destinatario antes de enviar: nombre enmascarado, historial y tope vigente."""
+    u = db.execute(select(Usuario).where(Usuario.telefono == telefono)).scalar_one_or_none()
+    rel = relacion_de(db, host.id, telefono)
+    primer = rel is None or rel.reclamos == 0
+    return {
+        "telefono": telefono,
+        "existe": u is not None,
+        "tiene_cuenta_belo": bool(u and u.tiene_cuenta_belo),
+        "nombre_enmascarado": enmascarar_nombre(u.nombre) if u else None,
+        "relacion_previa": rel is not None,
+        "envios_previos": rel.envios if rel else 0,
+        "reclamos_previos": rel.reclamos if rel else 0,
+        "primer_envio": primer,
+        "limite_usd": float(LIMITE_PRIMER_ENVIO) if primer else 10000.0,
+    }
+
+
+def asegurar_receptor(db: Session, sobre: Sobre, t: datetime) -> Usuario:
+    """Quien recibe existe desde que el sobre se activa (aunque nunca haya tenido cuenta): sin bono, saldo en 0."""
+    u = db.execute(select(Usuario).where(Usuario.telefono == sobre.destinatario_telefono).with_for_update()).scalar_one_or_none()
+    if u is None:
+        moneda = moneda_de_telefono(db, sobre.destinatario_telefono)
+        u = Usuario(
+            nombre=sobre.destinatario_nombre or "Destinatario", telefono=sobre.destinatario_telefono,
+            documento=sobre.destinatario_documento, tiene_cuenta_belo=False,
+            pais_iso={"COP": "CO", "BRL": "BR", "ARS": "AR"}.get(moneda, "CO"), moneda_local=moneda if moneda in rates.MONEDAS else "COP",
+            riel_preferido="EFECTIVO", saldo_usd=CERO, creado_en=t,
+        )
+        db.add(u)
+        db.flush()
+    return u
 
 
 # ───────────────────────── creación ─────────────────────────
 
 
 def crear_sobre(db: Session, host: Usuario, d: dict, t: datetime) -> Sobre:
-    """Crea un sobre o una vaca. `host` debe venir bloqueado (FOR UPDATE)."""
+    """Crea un sobre, un sobre conjunto o un fondo común. `host` debe venir bloqueado (FOR UPDATE).
+
+    `d["participantes"]`: [{telefono, nombre, usuario_id, cuota_usd}] ya resueltos por la API.
+    """
     if not host.tiene_cuenta_belo:
-        raise ErrorNegocio("Solo un Host con cuenta Belo puede crear sobres o vacas", 403)
+        raise ErrorNegocio("Solo alguien con cuenta Belo puede crear sobres o reunir fondos", 403)
+    if not host.perfil_verificado:
+        raise ErrorNegocio("Completa tu perfil verificado antes de mover plata", 403)
     modo, destino = d["modo_fondeo"], d["destino_fondos"]
     inicial = q(d.get("monto_inicial_usd") or CERO)
     if inicial < 0:
-        raise ErrorNegocio("El aporte inicial no puede ser negativo", 422)
+        raise ErrorNegocio("Tu parte no puede ser negativa", 422)
+    reparto = d.get("reparto") or "EQUITATIVO"
+    participantes = d.get("participantes") or []
 
     if modo == ModoFondeo.INDIVIDUAL:
         if destino != Destino.BOVEDA_RECEPTOR:
-            raise ErrorNegocio("Un sobre individual siempre es para enviar a alguien (BOVEDA_RECEPTOR)", 422)
+            raise ErrorNegocio("Un sobre individual siempre es para enviar a alguien", 422)
         if inicial <= 0:
             raise ErrorNegocio("Indica cuánto vas a enviar", 422)
-        meta = inicial
+        meta, participantes, reparto = inicial, [], "EQUITATIVO"
     else:
         meta = q(d.get("meta_usd") or CERO)
         if meta <= 0:
-            raise ErrorNegocio("La vaca necesita una meta mayor a 0", 422)
+            raise ErrorNegocio("La meta tiene que ser mayor a 0", 422)
         if inicial >= meta:
-            raise ErrorNegocio("Tu aporte inicial debe ser menor que la meta (si no, envía un sobre individual)", 422)
+            raise ErrorNegocio("Tu parte debe ser menor que el total (si no, envía un sobre solo tuyo)", 422)
+        if reparto != "ABIERTO":
+            if not participantes:
+                raise ErrorNegocio("Elige a quiénes les toca aportar", 422)
+            suma = sum((q(p["cuota_usd"]) for p in participantes), CERO)
+            if abs(suma - (meta - inicial)) > CENT:
+                raise ErrorNegocio(f"Las partes suman {fmt_usd(suma)} y deberían sumar {fmt_usd(meta - inicial)}", 422)
+            if any(q(p["cuota_usd"]) <= 0 for p in participantes):
+                raise ErrorNegocio("Cada parte debe ser mayor a 0", 422)
     if meta > Decimal("10000"):
         raise ErrorNegocio("El máximo por sobre es $10,000 USD₮", 422)
 
-    entrega, semanas = Entrega.INMEDIATO, 1
-    tel = None
+    entrega, semanas, tel, rel = Entrega.INMEDIATO, 1, None, None
     if destino == Destino.BOVEDA_RECEPTOR:
         tel = d.get("destinatario_telefono")
         if not tel:
@@ -391,12 +476,28 @@ def crear_sobre(db: Session, host: Usuario, d: dict, t: datetime) -> Sobre:
             semanas = int(d.get("num_semanas") or 4)
             if not 2 <= semanas <= 12:
                 raise ErrorNegocio("La entrega semanal va de 2 a 12 semanas", 422)
-    gracia = int(d.get("dias_gracia_reclamo") or 7)
-    if gracia not in (7, 14):
-        raise ErrorNegocio("El plazo para reclamar cada cuota es 7 o 14 días", 422)
+        rel = relacion_de(db, host.id, tel)
+        if (rel is None or rel.reclamos == 0) and meta > LIMITE_PRIMER_ENVIO:
+            raise ErrorNegocio(
+                f"Primer envío a este número: máximo {fmt_usd(LIMITE_PRIMER_ENVIO)}. El tope sube cuando lo abra por primera vez.", 422
+            )
+    gracia = int(d.get("dias_gracia_reclamo") or 14)
+    if gracia not in (7, 14, 30):
+        raise ErrorNegocio("Si nadie abre el sobre, vuelve a ti a los 7, 14 o 30 días", 422)
     if inicial > host.saldo_usd:
         raise ErrorNegocio(f"Saldo insuficiente: tienes {fmt_usd(host.saldo_usd)}", 409)
 
+    if destino == Destino.BOVEDA_RECEPTOR:
+        if rel is None:
+            rel = Relacion(remitente_id=host.id, telefono_destino=tel, palabra=nuevo_codigo_seguridad(), envios=0, reclamos=0, creado_en=t)
+            db.add(rel)
+            db.flush()
+        rel.envios += 1
+        codigo = rel.palabra
+    else:
+        codigo = nuevo_codigo_seguridad()
+
+    origen = d.get("origen_pago")
     minutos = int(d.get("vence_fondeo_minutos") or 60 * 24 * 3)
     sobre = Sobre(
         creador_id=host.id,
@@ -406,10 +507,15 @@ def crear_sobre(db: Session, host: Usuario, d: dict, t: datetime) -> Sobre:
         estado=Estado.CREADO,
         titulo=(d.get("titulo") or "").strip()[:80],
         mensaje=(d.get("mensaje") or "").strip()[:280] or None,
-        codigo_seguridad=nuevo_codigo_seguridad(),
+        codigo_seguridad=codigo,
         meta_usd=meta,
         num_semanas=semanas,
         dias_gracia_reclamo=gracia,
+        cancelable=bool(d.get("cancelable", True)),
+        reparto=reparto,
+        tipo_reunion=d.get("tipo_reunion"),
+        origen_gasto=(origen or {}).get("descripcion"),
+        monto_gasto_usd=(origen or {}).get("monto"),
         destinatario_nombre=(d.get("destinatario_nombre") or "").strip()[:80] or None,
         destinatario_telefono=tel,
         destinatario_documento=d.get("destinatario_documento") or None,
@@ -421,64 +527,78 @@ def crear_sobre(db: Session, host: Usuario, d: dict, t: datetime) -> Sobre:
     )
     db.add(sobre)
     db.flush()
-    db.add(EventoSobre(sobre_id=sobre.id, estado_anterior=None, estado_nuevo=Estado.CREADO, detalle="Creado por el Host", creado_en=t))
+    db.add(EventoSobre(sobre_id=sobre.id, estado_anterior=None, estado_nuevo=Estado.CREADO, detalle="Creado", creado_en=t))
+
+    for p in participantes:
+        cuota = q(p["cuota_usd"]) if p.get("cuota_usd") is not None else None
+        db.add(
+            ParticipanteSobre(
+                sobre_id=sobre.id, usuario_id=p.get("usuario_id"), telefono=p["telefono"], nombre=p["nombre"][:80],
+                cuota_usd=cuota, porcentaje=q(cuota / meta * 100) if cuota else None,
+            )
+        )
 
     if inicial > 0:
-        mover(db, host, Bolsillo.BELO_USD, -inicial, "reserva_sobre", f"Reservaste {fmt_usd(inicial)} para {nombre_sobre(sobre)}", t, sobre.id)
+        mover(db, host, Bolsillo.BELO_USD, -inicial, "reserva_sobre", f"Pusiste {fmt_usd(inicial)} para {nombre_sobre(sobre)}", t, sobre.id)
         db.add(
             Aporte(
-                sobre_id=sobre.id,
-                usuario_id=host.id,
-                nombre_pagador=host.nombre,
-                riel="BELOTAG",
-                identificador_origen=host.belotag,
-                moneda_origen="USD",
-                token_puente="USDT",
-                monto_local_pagado=inicial,
-                tasa_base=Decimal("1"),
-                spread_usd=CERO,
-                monto_neto_usd=inicial,
-                referencia="HOST-" + secrets.token_hex(3).upper(),
-                creado_en=t,
+                sobre_id=sobre.id, usuario_id=host.id, nombre_pagador=host.nombre, riel="BELOTAG", identificador_origen=host.belotag,
+                moneda_origen="USD", token_puente="USDT", monto_local_pagado=inicial, tasa_base=Decimal("1"), spread_usd=CERO,
+                monto_neto_usd=inicial, referencia="HOST-" + secrets.token_hex(3).upper(), creado_en=t,
             )
         )
         sobre.total_recaudado_usd = inicial
 
     if modo == ModoFondeo.INDIVIDUAL:
-        activar_boveda(db, sobre, t, "Sobre individual fondeado por el Host", personal=True)
+        activar_boveda(db, sobre, t, "Sobre fondeado por el remitente", personal=True)
     else:
-        cambiar_estado(db, sobre, Estado.FONDEANDO, "Vaca abierta a aportes", t)
+        cambiar_estado(db, sobre, Estado.FONDEANDO, "Abierto a aportes", t)
         sobre.acepta_aportes = True
+    db.flush()
     return sobre
 
 
 def compartir(db: Session, sobre: Sobre, tipo_link: str, usuarios: list[Usuario], t: datetime) -> int:
     host = db.get(Usuario, sobre.creador_id)
+    parts = {p.telefono: p for p in participantes_de(db, sobre.id)}
     if tipo_link == "aporte":
         if not sobre.token_aporte:
             raise ErrorNegocio("Este sobre no recibe aportes", 409)
         url = f"/a/{sobre.token_aporte}"
         faltan = q((sobre.meta_usd or CERO) - sobre.total_recaudado_usd)
         titulo = f" {nombre_sobre(sobre)}" if sobre.titulo else ""
-        texto_de = lambda moneda: (  # noqa: E731
-            f"Armé una vaca{titulo}. Faltan {fmt_usd(faltan)}{eq_local(faltan, moneda)} para llegar a la meta. "
-            f"Puedes aportar en tu moneda, sin crear cuenta. Vence el {fmt_fecha(sobre.vence_fondeo_en)}."
-        )
         token = sobre.token_aporte
+
+        def texto_de(u: Usuario, moneda: str) -> str:
+            p = parts.get(u.telefono)
+            if sobre.tipo_reunion == "DIVIDIR" and sobre.origen_gasto:
+                base = f"Dividamos «{sobre.origen_gasto}»."
+            elif sobre.destino_fondos == Destino.BOVEDA_RECEPTOR:
+                base = f"Estoy reuniendo fondos{titulo} para {sobre.destinatario_nombre or 'una persona'}."
+            else:
+                base = f"Estoy reuniendo fondos{titulo}."
+            if p and p.cuota_usd:
+                base += f" Te toca {fmt_usd(p.cuota_usd)}{eq_local(p.cuota_usd, moneda)}, el {p.porcentaje:g} % del total."
+            else:
+                base += f" Faltan {fmt_usd(faltan)}{eq_local(faltan, moneda)} y puedes aportar lo que quieras."
+            return base + f" Puedes pagar en tu moneda, sin crear cuenta. Vence el {fmt_fecha(sobre.vence_fondeo_en)}."
     else:
         if not sobre.token_reclamo:
             raise ErrorNegocio("Este sobre no tiene bóveda para un destinatario", 409)
         url = f"/s/{sobre.token_reclamo}"
-        texto_de = lambda moneda: (  # noqa: E731
-            f"Te comparto un sobre en Belo{(' ' + nombre_sobre(sobre)) if sobre.titulo else ''}. "
-            f"Código de seguridad: {sobre.codigo_seguridad}."
-        )
         token = sobre.token_reclamo
+
+        def texto_de(u: Usuario, moneda: str) -> str:
+            return (
+                f"Te comparto un sobre en Belo{(' ' + nombre_sobre(sobre)) if sobre.titulo else ''}. "
+                f"Código de seguridad: {sobre.codigo_seguridad}."
+            )
+
     for u in usuarios:
         if u.id == host.id:
             continue
-        moneda = u.moneda_local if u.moneda_local in rates.TASAS else "USD"
-        enviar_mensaje(db, u.telefono, host.nombre, Canal.WHATSAPP, texto_de(moneda), t, url_accion=url, sobre_token=token, de=host)
+        moneda = u.moneda_local if u.moneda_local in rates.MONEDAS else "USD"
+        enviar_mensaje(db, u.telefono, host.nombre, Canal.WHATSAPP, texto_de(u, moneda), t, url_accion=url, sobre_token=token, de=host)
     return len(usuarios)
 
 
@@ -486,80 +606,83 @@ def compartir(db: Session, sobre: Sobre, tipo_link: str, usuarios: list[Usuario]
 
 
 def registrar_aporte(db: Session, sobre: Sobre, d: dict, pagador: Usuario | None, t: datetime) -> Aporte:
-    """Aporte multimoneda a una vaca. `sobre` y `pagador` deben venir bloqueados."""
+    """Aporte multimoneda. `sobre` y `pagador` deben venir bloqueados. `d["tasa"]` = tasa congelada (opcional)."""
     if sobre.estado != Estado.FONDEANDO or not sobre.acepta_aportes:
-        raise ErrorNegocio("Esta vaca ya no recibe aportes", 409)
+        raise ErrorNegocio("Ya no se reciben aportes", 409)
     if t >= sobre.vence_fondeo_en:
-        raise ErrorNegocio("Esta vaca venció", 409)
+        raise ErrorNegocio("Este fondo ya venció", 409)
     riel = d["riel"]
+    if riel not in rates.RIELES_ENTRADA:
+        raise ErrorNegocio("Ese medio de pago no existe", 422)
     monto = Decimal(str(d["monto"]))
     if monto <= 0:
         raise ErrorNegocio("El monto debe ser mayor a 0", 422)
-    cot = rates.cotizar_aporte(riel, d.get("modo_monto") or "USD_EXACTO", monto)
-    if cot["monto_neto_usd"] <= 0:
+    cot = rates.cotizar_aporte(riel, d.get("modo_monto") or "USD_EXACTO", monto, d.get("tasa"))
+    neto = cot["monto_neto_usd"]
+    if neto <= 0:
         raise ErrorNegocio("El monto es demasiado pequeño", 422)
     restante = q(sobre.meta_usd - sobre.total_recaudado_usd)
-    if cot["monto_neto_usd"] > restante:
-        raise ErrorNegocio(f"Solo faltan {fmt_usd(restante)} para completar la vaca", 409)
+    if neto > restante:
+        raise ErrorNegocio(f"Solo faltan {fmt_usd(restante)} para completar", 409)
+
+    participante = None
+    if pagador is not None:
+        participante = db.execute(
+            select(ParticipanteSobre).where(ParticipanteSobre.sobre_id == sobre.id, ParticipanteSobre.telefono == pagador.telefono).with_for_update()
+        ).scalar_one_or_none()
+        if participante and participante.cuota_usd is not None:
+            pendiente = q(participante.cuota_usd - participante.aportado_usd)
+            if pendiente <= 0:
+                raise ErrorNegocio("Tu parte ya está paga", 409)
+            if neto > pendiente:
+                raise ErrorNegocio(f"Tu parte es {fmt_usd(pendiente)}", 409)
 
     nombre = (d.get("nombre_pagador") or (pagador.nombre if pagador else "")).strip()[:80]
     if not nombre:
         raise ErrorNegocio("Escribe tu nombre", 422)
     identificador = (d.get("identificador_origen") or "").strip()[:64]
+    nombre_riel = rates.RIELES_ENTRADA[riel]["nombre"]
 
     if riel == "BELOTAG":
         if pagador is None or not pagador.tiene_cuenta_belo:
             raise ErrorNegocio("Para pagar con $belotag entra con tu cuenta Belo", 401)
         identificador = pagador.belotag
-        mover(
-            db, pagador, Bolsillo.BELO_USD, -cot["monto_neto_usd"], "aporte_vaca",
-            f"Aportaste {fmt_usd(cot['monto_neto_usd'])} a {nombre_sobre(sobre)} (0 % comisión)", t, sobre.id,
-        )
+        mover(db, pagador, Bolsillo.BELO_USD, -neto, "aporte_vaca", f"Aportaste {fmt_usd(neto)} a {nombre_sobre(sobre)} (sin comisión)", t, sobre.id)
     else:
         if pagador is not None:
             if pagador.moneda_local != cot["moneda_origen"]:
-                raise ErrorNegocio(f"Tu billetera local es en {pagador.moneda_local}; este riel cobra en {cot['moneda_origen']}", 409)
+                raise ErrorNegocio(f"Tu billetera es en {pagador.moneda_local}; este medio cobra en {cot['moneda_origen']}", 409)
             identificador = identificador or (pagador.identificador_riel or pagador.telefono)
             if pagador.saldo_local < cot["monto_local_pagado"]:
-                raise ErrorNegocio(
-                    f"Saldo insuficiente en tu billetera: tienes {fmt_local(pagador.saldo_local, pagador.moneda_local)}", 409
-                )
+                raise ErrorNegocio(f"Saldo insuficiente en tu billetera: tienes {fmt_local(pagador.saldo_local, pagador.moneda_local)}", 409)
             mover(
                 db, pagador, Bolsillo.LOCAL_FIAT, -cot["monto_local_pagado"], "aporte_vaca",
-                f"Pagaste {fmt_local(cot['monto_local_pagado'], cot['moneda_origen'])} por {rates.RIELES_ENTRADA[riel]['nombre']} "
-                f"a {nombre_sobre(sobre)} ({cot['token_puente']} → {fmt_usd(cot['monto_neto_usd'])})",
+                f"Pagaste {fmt_local(cot['monto_local_pagado'], cot['moneda_origen'])} por {nombre_riel} a {nombre_sobre(sobre)} ({fmt_usd(neto)} para el fondo)",
                 t, sobre.id,
             )
         if not identificador:
-            raise ErrorNegocio("Indica tu llave Bre-B o clave Pix de origen", 422)
+            raise ErrorNegocio("Indica tu llave, clave o cuenta de origen", 422)
 
     aporte = Aporte(
-        sobre_id=sobre.id,
-        usuario_id=pagador.id if pagador else None,
-        nombre_pagador=nombre,
-        riel=riel,
-        identificador_origen=identificador,
-        moneda_origen=cot["moneda_origen"],
-        token_puente=cot["token_puente"],
-        monto_local_pagado=cot["monto_local_pagado"],
-        tasa_base=cot["tasa_base"],
-        spread_usd=cot["spread_usd"],
-        monto_neto_usd=cot["monto_neto_usd"],
-        referencia=f"{riel[:3]}-{secrets.token_hex(4).upper()}",
-        claim_belotag_token=(
-            secrets.token_urlsafe(12) if riel != "BELOTAG" and not (pagador and pagador.tiene_cuenta_belo) else None
-        ),
+        sobre_id=sobre.id, usuario_id=pagador.id if pagador else None, participante_id=participante.id if participante else None,
+        nombre_pagador=nombre, riel=riel, identificador_origen=identificador, moneda_origen=cot["moneda_origen"],
+        token_puente=cot["token_puente"], monto_local_pagado=cot["monto_local_pagado"], tasa_base=cot["tasa_base"],
+        spread_usd=cot["spread_usd"], monto_neto_usd=neto, referencia=f"{riel[:3]}-{secrets.token_hex(4).upper()}",
+        claim_belotag_token=secrets.token_urlsafe(12) if riel != "BELOTAG" and not (pagador and pagador.tiene_cuenta_belo) else None,
         creado_en=t,
     )
     db.add(aporte)
-    sobre.total_recaudado_usd = q(sobre.total_recaudado_usd + cot["monto_neto_usd"])
+    sobre.total_recaudado_usd = q(sobre.total_recaudado_usd + neto)
+    if participante and participante.cuota_usd is not None:
+        participante.aportado_usd = q(participante.aportado_usd + neto)
+        if participante.aportado_usd >= participante.cuota_usd:
+            participante.estado = "PAGO"
     db.flush()
 
-    via = "$belotag (0 %)" if riel == "BELOTAG" else f"{fmt_local(cot['monto_local_pagado'], cot['moneda_origen'])} vía {rates.RIELES_ENTRADA[riel]['nombre']}"
+    via = "con $belotag, sin comisión" if riel == "BELOTAG" else f"{fmt_local(cot['monto_local_pagado'], cot['moneda_origen'])} por {nombre_riel}"
     push_host(
         db, sobre,
-        f"{primer_nombre(nombre)} aportó {fmt_usd(cot['monto_neto_usd'])} a {nombre_sobre(sobre)} ({via}). "
-        f"Van {fmt_usd(sobre.total_recaudado_usd)} de {fmt_usd(sobre.meta_usd)}.",
+        f"{primer_nombre(nombre)} aportó {fmt_usd(neto)} a {nombre_sobre(sobre)} ({via}). Van {fmt_usd(sobre.total_recaudado_usd)} de {fmt_usd(sobre.meta_usd)}.",
         t,
     )
     if sobre.total_recaudado_usd >= sobre.meta_usd:
@@ -568,57 +691,96 @@ def registrar_aporte(db: Session, sobre: Sobre, d: dict, pagador: Usuario | None
 
 
 def completar_vaca(db: Session, sobre: Sobre, t: datetime, motivo: str) -> None:
-    """La vaca llegó a la meta o el Host la cerró: liquida al Host o activa la bóveda."""
+    """El fondo llegó a la meta o el Host lo cerró: liquida al Host o activa la bóveda."""
     if sobre.total_recaudado_usd <= 0:
-        raise ErrorNegocio("La vaca todavía no tiene aportes", 409)
+        raise ErrorNegocio("Todavía no hay aportes", 409)
     sobre.acepta_aportes = False
     if sobre.destino_fondos == Destino.COBRO_HOST:
         host = bloquear_usuario(db, sobre.creador_id)
         total = sobre.total_recaudado_usd
-        mover(db, host, Bolsillo.BELO_USD, total, "liquidacion_vaca", f"Liquidación de {nombre_sobre(sobre)}: +{fmt_usd(total)}", t, sobre.id)
+        mover(db, host, Bolsillo.BELO_USD, total, "liquidacion_vaca", f"Recibiste {fmt_usd(total)} de {nombre_sobre(sobre)}", t, sobre.id)
         sobre.total_liquidado_host_usd = total
         sobre.activado_en = t
-        cambiar_estado(db, sobre, Estado.LIQUIDADO, f"{motivo}: {fmt_usd(total)} liquidados al Host", t)
-        push_host(db, sobre, f"{motivo}: {nombre_sobre(sobre)} completó {fmt_usd(total)} y ya están en tu saldo Belo.", t)
+        cambiar_estado(db, sobre, Estado.LIQUIDADO, f"{motivo}: {fmt_usd(total)} para el Host", t)
+        push_host(db, sobre, f"{motivo}: {nombre_sobre(sobre)} reunió {fmt_usd(total)} y ya están en tu saldo Belo.", t)
     else:
         activar_boveda(db, sobre, t, motivo)
 
 
-# ───────────────────────── bóveda y tramos ─────────────────────────
+# ───────────────────────── reembolsos a quien aportó ─────────────────────────
+
+
+def reembolsar(db: Session, sobre: Sobre, monto_usd: Decimal, t: datetime, motivo: str) -> list[dict]:
+    """Devuelve `monto_usd` a quienes aportaron, en proporción a lo que puso cada uno y por el medio por el que pagó.
+
+    Quien pagó con $belotag recibe USD₮; quien pagó en moneda local la recupera en su billetera local (la parte
+    proporcional de lo que pagó, comisión de cambio incluida). Quien aportó sin cuenta queda registrado en el aporte.
+    """
+    monto_usd = q(monto_usd)
+    if monto_usd <= 0:
+        return []
+    aportes = list(db.execute(select(Aporte).where(Aporte.sobre_id == sobre.id).order_by(Aporte.id)).scalars().all())
+    total = sum((a.monto_neto_usd for a in aportes), CERO)
+    if total <= 0:
+        return []
+    repartido, salida = CERO, []
+    for i, a in enumerate(aportes):
+        usd = (monto_usd - repartido) if i == len(aportes) - 1 else (monto_usd * a.monto_neto_usd / total).quantize(CENT, rounding=ROUND_DOWN)
+        repartido += usd
+        if usd <= 0:
+            continue
+        a.reembolsado_usd = q(a.reembolsado_usd + usd)
+        item = {"nombre": a.nombre_pagador, "usd": usd, "local": None, "moneda": "USD", "slug": None}
+        if a.usuario_id:
+            u = bloquear_usuario(db, a.usuario_id)
+            item["slug"] = u.slug_demo
+            if a.riel == "BELOTAG" or u.moneda_local != a.moneda_origen:
+                mover(db, u, Bolsillo.BELO_USD, usd, "devolucion_aporte", f"Devolución de {fmt_usd(usd)} de {nombre_sobre(sobre)}: {motivo}", t, sobre.id)
+                aviso = f"Te devolvimos {fmt_usd(usd)} de {nombre_sobre(sobre)} a tu saldo Belo. {mayus(motivo)}."
+            else:
+                local = q(a.monto_local_pagado * usd / a.monto_neto_usd)
+                mover(db, u, Bolsillo.LOCAL_FIAT, local, "devolucion_aporte", f"Devolución de {fmt_local(local, u.moneda_local)} de {nombre_sobre(sobre)}: {motivo}", t, sobre.id)
+                item.update(local=local, moneda=u.moneda_local)
+                aviso = f"Te devolvimos {fmt_local(local, u.moneda_local)} de {nombre_sobre(sobre)} por el mismo medio en que pagaste. {mayus(motivo)}."
+            enviar_mensaje(db, u.telefono, "Belo" if a.riel == "BELOTAG" else "Mi billetera", Canal.BELO_PUSH if a.riel == "BELOTAG" else Canal.BANCO_PUSH, aviso, t)
+        salida.append(item)
+    sobre.total_devuelto_host_usd = q(sobre.total_devuelto_host_usd + monto_usd)
+    return salida
+
+
+# ───────────────────────── bóveda y cuotas ─────────────────────────
 
 
 def activar_boveda(db: Session, sobre: Sobre, t: datetime, motivo: str, personal: bool = False) -> None:
-    """Genera los tramos sin perder centavos y avisa al destinatario por WhatsApp."""
+    """Genera las cuotas sin perder centavos, libera la primera y avisa al destinatario por WhatsApp."""
     total = sobre.total_recaudado_usd
     n = sobre.num_semanas if sobre.modo_entrega == Entrega.SEMANAL else 1
-    cuota = (total / n).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
-    gracia = timedelta(days=sobre.dias_gracia_reclamo)
+    cuota = (total / n).quantize(CENT, rounding=ROUND_DOWN)
     for i in range(1, n + 1):
         monto = cuota if i < n else total - cuota * (n - 1)
-        habilitado = t + timedelta(days=7 * (i - 1))
         db.add(
             TramoSobre(
-                sobre_id=sobre.id,
-                indice_semana=i,
-                monto_usd=q(monto),
-                estado=EstadoTramo.DISPONIBLE if i == 1 else EstadoTramo.PROGRAMADO,
-                habilitado_en=habilitado,
-                vence_en=habilitado + gracia,
+                sobre_id=sobre.id, indice_semana=i, monto_usd=q(monto), estado=EstadoTramo.PROGRAMADO,
+                habilitado_en=t + timedelta(days=7 * (i - 1)),
             )
         )
+    receptor = asegurar_receptor(db, sobre, t)
+    sobre.receptor_usuario_id = receptor.id
     sobre.num_semanas = n
     sobre.activado_en = t
-    cambiar_estado(db, sobre, Estado.ACTIVO, f"{motivo}: bóveda activa en {n} tramo(s)", t)
+    sobre.vence_reclamo_en = t + timedelta(days=sobre.dias_gracia_reclamo)
+    cambiar_estado(db, sobre, Estado.ACTIVO, f"{motivo}: bóveda activa en {n} cuota(s)", t)
     db.flush()
+    liberar_tramos(db, sobre, t, anunciar=False)
 
     host = db.get(Usuario, sobre.creador_id)
     moneda = moneda_de_telefono(db, sobre.destinatario_telefono)
     primera = cuota if n > 1 else total
     detalle = (
-        f"{fmt_usd(total)}{eq_local(total, moneda)} en {n} cuotas semanales. Esta semana tienes {fmt_usd(primera)}{eq_local(primera, moneda)}"
+        f"{fmt_usd(total)}{eq_local(total, moneda)} en {n} cuotas semanales. Esta semana ya tienes {fmt_usd(primera)}{eq_local(primera, moneda)}"
         if n > 1 else f"{fmt_usd(total)}{eq_local(total, moneda)}, disponibles hoy"
     )
-    quien = "Te mandé" if personal else f"{host.nombre} te envió"
+    quien = "Te mandé" if personal else f"{host.nombre} y su familia te enviaron"
     whatsapp_receptor(
         db, sobre,
         f"{quien} un sobre en Belo{(' ' + nombre_sobre(sobre)) if sobre.titulo else ''}: {detalle}. "
@@ -627,102 +789,152 @@ def activar_boveda(db: Session, sobre: Sobre, t: datetime, motivo: str, personal
     )
     push_host(
         db, sobre,
-        f"{mayus(nombre_sobre(sobre))} está activo: {fmt_usd(total)} para {sobre.destinatario_nombre or sobre.destinatario_telefono}. "
-        f"Código {sobre.codigo_seguridad}.",
+        f"{mayus(nombre_sobre(sobre))} está activo: {fmt_usd(total)} para {sobre.destinatario_nombre or sobre.destinatario_telefono}. Código {sobre.codigo_seguridad}.",
         t,
     )
 
 
-def aceptar_tramos(db: Session, sobre: Sobre, receptor: Usuario, t: datetime, tramo_id: int | None = None) -> Decimal:
-    if sobre.estado != Estado.ACTIVO:
-        raise ErrorNegocio("Este sobre no tiene cuotas por recibir", 409)
-    tramos = [
-        tr for tr in tramos_de(db, sobre.id)
-        if tr.estado == EstadoTramo.DISPONIBLE and (tramo_id is None or tr.id == tramo_id)
-    ]
-    if not tramos:
-        raise ErrorNegocio("No hay cuotas disponibles para guardar ahora", 409)
-    total = CERO
-    for tr in tramos:
-        tr.estado = EstadoTramo.ACEPTADO
+def liberar_tramos(db: Session, sobre: Sobre, t: datetime, anunciar: bool = True) -> list[dict]:
+    """Pasa a LIBERADO las cuotas cuya fecha llegó: desde ahí son del destinatario y viven en su bóveda."""
+    eventos: list[dict] = []
+    receptor = db.get(Usuario, sobre.receptor_usuario_id)
+    moneda = moneda_de_telefono(db, sobre.destinatario_telefono)
+    for tr in tramos_de(db, sobre.id):
+        if tr.estado != EstadoTramo.PROGRAMADO or tr.habilitado_en > t:
+            continue
+        tr.estado = EstadoTramo.LIBERADO
         tr.procesado_en = t
         sobre.saldo_boveda_usd = q(sobre.saldo_boveda_usd + tr.monto_usd)
-        total += tr.monto_usd
         mover(
-            db, receptor, Bolsillo.BOVEDA_LINK, tr.monto_usd, "tramo_aceptado",
-            f"Guardaste {fmt_usd(tr.monto_usd)} de la Semana {tr.indice_semana} en tu Sobre", t, sobre.id,
+            db, receptor, Bolsillo.BOVEDA_LINK, tr.monto_usd, "tramo_liberado",
+            f"Se liberó la Semana {tr.indice_semana}: {fmt_usd(tr.monto_usd)} ya están en tu sobre", t, sobre.id,
             saldo_resultante=sobre.saldo_boveda_usd,
         )
-    semanas = ", ".join(str(tr.indice_semana) for tr in tramos)
-    push_host(
+        if anunciar and tr.indice_semana > 1:
+            texto = (
+                f"Llegó la cuota de la Semana {tr.indice_semana}: {fmt_usd(tr.monto_usd)}{eq_local(tr.monto_usd, moneda)}. "
+                f"Ya es tuya y no vence. En tu sobre tienes {fmt_usd(sobre.saldo_boveda_usd)}."
+            )
+            whatsapp_receptor(db, sobre, texto, t)
+            eventos.append(_evento("tramo_liberado", sobre, texto, tr.monto_usd, indice_semana=tr.indice_semana, destino_slug=receptor.slug_demo))
+    return eventos
+
+
+def _devolver_todo(db: Session, sobre: Sobre, t: datetime, motivo: str, estado_final: str = Estado.DEVUELTO_TOTAL) -> Decimal:
+    """Todo lo que sigue en el sobre (bóveda + cuotas bloqueadas) vuelve a quienes aportaron."""
+    receptor = db.get(Usuario, sobre.receptor_usuario_id) if sobre.receptor_usuario_id else None
+    en_boveda = sobre.saldo_boveda_usd
+    if en_boveda > 0 and receptor is not None:
+        sobre.saldo_boveda_usd = CERO
+        mover(db, receptor, Bolsillo.BOVEDA_LINK, -en_boveda, "devolucion_boveda", f"Se devolvieron {fmt_usd(en_boveda)} al remitente: {motivo}", t, sobre.id, saldo_resultante=CERO)
+    bloqueado = CERO
+    for tr in tramos_de(db, sobre.id):
+        if tr.estado == EstadoTramo.PROGRAMADO:
+            tr.estado = EstadoTramo.DEVUELTO
+            tr.procesado_en = t
+            bloqueado += tr.monto_usd
+        elif tr.estado == EstadoTramo.LIBERADO and tr.procesado_en is not None and sobre.reclamado_en is None and en_boveda > 0:
+            tr.estado = EstadoTramo.DEVUELTO  # lo liberado que nadie llegó a abrir también vuelve
+            tr.procesado_en = t
+    monto = q(en_boveda + bloqueado)
+    reembolsar(db, sobre, monto, t, motivo)
+    cambiar_estado(db, sobre, estado_final, f"{mayus(motivo)}: {fmt_usd(monto)} devueltos a quienes aportaron", t)
+    return monto
+
+
+def cancelar_sobre(db: Session, sobre: Sobre, t: datetime) -> dict:
+    """Cancelación pedida por el remitente. El llamador valida que sea el creador."""
+    host = db.get(Usuario, sobre.creador_id)
+    if sobre.estado == Estado.FONDEANDO:
+        total = sobre.total_recaudado_usd
+        sobre.acepta_aportes = False
+        reembolsar(db, sobre, total, t, "el fondo se canceló")
+        cambiar_estado(db, sobre, Estado.DEVUELTO_TOTAL, f"Cancelado: {fmt_usd(total)} devueltos a quienes aportaron", t)
+        push_host(db, sobre, f"Cancelaste {nombre_sobre(sobre)}. Cada persona recuperó lo que había puesto.", t)
+        return {"devuelto_usd": total, "alcance": "todo"}
+    if sobre.estado != Estado.ACTIVO:
+        raise ErrorNegocio("Este sobre ya no se puede cancelar", 409)
+    if sobre.reclamado_en is None:
+        monto = _devolver_todo(db, sobre, t, "el remitente lo canceló antes de que lo abrieran")
+        whatsapp_receptor(db, sobre, f"{host.nombre} canceló el sobre que te había enviado antes de que lo abrieras.", t, con_link=False)
+        push_host(db, sobre, f"Cancelaste {nombre_sobre(sobre)} antes de que lo abrieran: {fmt_usd(monto)} volvieron a quienes aportaron.", t)
+        return {"devuelto_usd": monto, "alcance": "todo"}
+    if not sobre.cancelable:
+        raise ErrorNegocio("Este sobre es garantizado: ya lo abrieron y no se puede cancelar", 409)
+    bloqueadas = [tr for tr in tramos_de(db, sobre.id) if tr.estado == EstadoTramo.PROGRAMADO]
+    monto = sum((tr.monto_usd for tr in bloqueadas), CERO)
+    if monto <= 0:
+        raise ErrorNegocio("No quedan cuotas por liberar: lo ya liberado es de quien lo recibe", 409)
+    for tr in bloqueadas:
+        tr.estado = EstadoTramo.DEVUELTO
+        tr.procesado_en = t
+    reembolsar(db, sobre, monto, t, "el remitente canceló las cuotas que faltaban")
+    whatsapp_receptor(
         db, sobre,
-        f"{(sobre.destinatario_nombre or primer_nombre(receptor.nombre))} guardó {fmt_usd(total)} de la Semana {semanas} en su Bóveda.",
-        t,
+        f"{host.nombre} canceló las cuotas que aún no se habían liberado ({fmt_usd(monto)}). Lo que ya recibiste ({fmt_usd(sobre.saldo_boveda_usd)}) sigue siendo tuyo.",
+        t, con_link=False,
     )
-    return q(total)
+    push_host(db, sobre, f"Cancelaste las {len(bloqueadas)} cuota(s) que faltaban: {fmt_usd(monto)} volvieron a quienes aportaron.", t)
+    actualizar_estado_final(db, sobre, t)
+    return {"devuelto_usd": monto, "alcance": "futuras"}
+
+
+def opciones_retiro(receptor: Usuario) -> list[str]:
+    """Quien no tiene cuenta Belo solo puede sacar en efectivo; con cuenta, todas las salidas que le sirven."""
+    if not receptor.tiene_cuenta_belo:
+        return ["EFECTIVO_CORRESPONSAL"]
+    ops = []
+    if receptor.moneda_local == "COP":
+        ops.append("LLAVE_BRE_B")
+    if receptor.moneda_local == "BRL":
+        ops.append("PIX")
+    return ops + ["EFECTIVO_CORRESPONSAL", "A_MI_BELOTAG"]
 
 
 def retirar_de_boveda(
-    db: Session, sobre: Sobre, receptor: Usuario, monto_usd: Decimal, riel: str, destino_detalle: str | None, t: datetime
+    db: Session, sobre: Sobre, receptor: Usuario, monto_usd: Decimal, riel: str, destino_detalle: str | None, t: datetime, tasa: dict | None = None
 ) -> RetiroBoveda:
-    """Retiro parcial o total. `receptor` debe venir bloqueado."""
+    """Retiro parcial o total. `receptor` debe venir bloqueado. Al remitente no se le avisa cómo se gasta."""
     monto_usd = q(monto_usd)
     if monto_usd <= 0:
         raise ErrorNegocio("El monto debe ser mayor a 0", 422)
+    if riel not in opciones_retiro(receptor):
+        raise ErrorNegocio("Esa opción no está disponible para ti", 409)
     if monto_usd > sobre.saldo_boveda_usd:
         raise ErrorNegocio(f"En tu sobre tienes {fmt_usd(sobre.saldo_boveda_usd)} guardados", 409)
-    cot = rates.cotizar_retiro(riel, monto_usd)
-    if riel in ("LLAVE_BRE_B", "PIX") and receptor.moneda_local != cot["moneda_destino"]:
-        raise ErrorNegocio(f"Tu billetera local es en {receptor.moneda_local}; {rates.RIELES_SALIDA[riel]['nombre']} paga en {cot['moneda_destino']}", 409)
+    cot = rates.cotizar_retiro(riel, monto_usd, tasa)
 
     sobre.saldo_boveda_usd = q(sobre.saldo_boveda_usd - monto_usd)
     sobre.total_retirado_usd = q(sobre.total_retirado_usd + monto_usd)
+    nombre_salida = rates.RIELES_SALIDA[riel]["nombre"]
     mover(
         db, receptor, Bolsillo.BOVEDA_LINK, -monto_usd, "retiro_boveda",
-        f"Sacaste {fmt_usd(monto_usd)} de tu Sobre hacia {rates.RIELES_SALIDA[riel]['nombre']}", t, sobre.id,
-        saldo_resultante=sobre.saldo_boveda_usd,
+        f"Sacaste {fmt_usd(monto_usd)} de tu sobre hacia {nombre_salida}", t, sobre.id, saldo_resultante=sobre.saldo_boveda_usd,
     )
     entregado = cot["monto_local_entregado"]
     pin = None
     if riel in ("LLAVE_BRE_B", "PIX"):
-        detalle = destino_detalle or f"{rates.RIELES_SALIDA[riel]['nombre']} {receptor.identificador_riel or receptor.telefono}"
-        mover(db, receptor, Bolsillo.LOCAL_FIAT, entregado, "retiro_boveda", f"Recibiste {fmt_local(entregado, cot['moneda_destino'])} desde tu Sobre Belo", t, sobre.id)
-        aviso = f"Recibiste {fmt_local(entregado, cot['moneda_destino'])} en tu {detalle} desde tu Sobre Belo."
+        detalle = destino_detalle or f"{nombre_salida} {receptor.identificador_riel or receptor.telefono}"
+        mover(db, receptor, Bolsillo.LOCAL_FIAT, entregado, "retiro_boveda", f"Recibiste {fmt_local(entregado, cot['moneda_destino'])} desde tu sobre Belo", t, sobre.id)
+        aviso = f"Recibiste {fmt_local(entregado, cot['moneda_destino'])} en tu {detalle} desde tu sobre Belo."
     elif riel == "EFECTIVO_CORRESPONSAL":
         pin = f"EFX-{secrets.randbelow(1_000_000):06d}"
-        detalle = f"PIN Efectivo: {pin}"
+        detalle = f"PIN de efectivo: {pin}"
         mover(db, receptor, Bolsillo.EFECTIVO_COP, entregado, "retiro_boveda", f"Efectivo por corresponsal {pin}: {fmt_local(entregado, 'COP')}", t, sobre.id)
-        aviso = (
-            f"Tu PIN {pin} está listo: cobra {fmt_local(entregado, 'COP')} en cualquier corresponsal "
-            f"(comisión {fmt_usd(cot['comision_usd'])})."
-        )
+        aviso = f"Tu PIN {pin} está listo: cobra {fmt_local(entregado, 'COP')} en cualquier corresponsal (comisión {fmt_usd(cot['comision_usd'])})."
     else:  # A_MI_BELOTAG
-        convertir_a_belo(db, receptor, t)
         detalle = f"Cuenta Belo {receptor.belotag}"
-        mover(db, receptor, Bolsillo.BELO_USD, entregado, "retiro_boveda", f"Pasaste {fmt_usd(entregado)} de tu Sobre a {receptor.belotag}", t, sobre.id)
+        mover(db, receptor, Bolsillo.BELO_USD, entregado, "retiro_boveda", f"Pasaste {fmt_usd(entregado)} de tu sobre a {receptor.belotag}", t, sobre.id)
         aviso = f"{fmt_usd(entregado)} ya están en tu cuenta Belo {receptor.belotag}."
 
     retiro = RetiroBoveda(
-        sobre_id=sobre.id,
-        usuario_id=receptor.id,
-        riel_salida=riel,
-        destino_detalle=detalle[:80],
-        monto_usd_descontado=monto_usd,
-        comision_usd=cot["comision_usd"],
-        moneda_destino=cot["moneda_destino"],
-        tasa_aplicada=cot["tasa_aplicada"],
-        monto_local_entregado=entregado,
-        pin_efectivo=pin,
-        creado_en=t,
+        sobre_id=sobre.id, usuario_id=receptor.id, riel_salida=riel, destino_detalle=detalle[:80], monto_usd_descontado=monto_usd,
+        comision_usd=cot["comision_usd"], moneda_destino=cot["moneda_destino"], tasa_aplicada=cot["tasa_aplicada"],
+        monto_local_entregado=entregado, pin_efectivo=pin, creado_en=t,
     )
     db.add(retiro)
-    enviar_mensaje(db, receptor.telefono, "Belo" if riel == "A_MI_BELOTAG" else "Mi Billetera", Canal.BANCO_PUSH if riel != "A_MI_BELOTAG" else Canal.BELO_PUSH, aviso, t)
-    push_host(
-        db, sobre,
-        f"{(sobre.destinatario_nombre or primer_nombre(receptor.nombre))} usó {fmt_usd(monto_usd)} de su sobre "
-        f"({rates.RIELES_SALIDA[riel]['nombre']}). Le quedan {fmt_usd(sobre.saldo_boveda_usd)} ahorrados.",
-        t,
-    )
+    es_belo = riel == "A_MI_BELOTAG"
+    enviar_mensaje(db, receptor.telefono, "Belo" if es_belo else "Mi billetera", Canal.BELO_PUSH if es_belo else Canal.BANCO_PUSH, aviso, t)
     actualizar_estado_final(db, sobre, t)
     db.flush()
     return retiro
@@ -731,43 +943,87 @@ def retirar_de_boveda(
 def actualizar_estado_final(db: Session, sobre: Sobre, t: datetime) -> None:
     if sobre.estado != Estado.ACTIVO:
         return
-    tramos = tramos_de(db, sobre.id)
-    pendientes = [tr for tr in tramos if tr.estado in (EstadoTramo.DISPONIBLE, EstadoTramo.PROGRAMADO)]
-    if pendientes:
+    if any(tr.estado == EstadoTramo.PROGRAMADO for tr in tramos_de(db, sobre.id)):
         return
-    if not any(tr.estado == EstadoTramo.ACEPTADO for tr in tramos):
-        cambiar_estado(db, sobre, Estado.DEVUELTO_TOTAL, "Ninguna cuota se reclamó: el 100 % volvió al Host", t)
-    elif sobre.saldo_boveda_usd == 0:
-        cambiar_estado(db, sobre, Estado.FINALIZADO, "Todas las cuotas procesadas y la bóveda quedó en 0", t)
+    if sobre.saldo_boveda_usd == 0 and sobre.reclamado_en is not None:
+        cambiar_estado(db, sobre, Estado.FINALIZADO, "No quedan cuotas por liberar y la bóveda quedó en 0", t)
 
 
 def configurar_recordatorios(db: Session, sobre: Sobre, actor: str, activo: bool | None, enviar_ahora: bool, t: datetime) -> bool:
     if actor == "HOST":
         if activo is not None:
             sobre.recordatorio_host_activo = activo
-    else:
-        if activo is not None:
-            sobre.recordatorio_receptor_activo = activo
+    elif activo is not None:
+        sobre.recordatorio_receptor_activo = activo
     if enviar_ahora:
         if sobre.estado != Estado.ACTIVO:
-            raise ErrorNegocio("Este sobre no tiene cuotas pendientes", 409)
-        tramos = tramos_de(db, sobre.id)
-        disp = sum((tr.monto_usd for tr in tramos if tr.estado == EstadoTramo.DISPONIBLE), CERO)
+            raise ErrorNegocio("Este sobre no tiene nada pendiente", 409)
         host = db.get(Usuario, sobre.creador_id)
-        if disp > 0:
-            texto = f"Recordatorio de {host.nombre}: tienes {fmt_usd(disp)} listos en tu Sobre Belo. Tócalo para guardarlos."
+        if sobre.reclamado_en is None:
+            texto = f"{host.nombre} te recuerda que tienes un sobre esperándote. Ábrelo con el link y tu código de seguridad."
         else:
-            texto = f"Recordatorio de {host.nombre}: tu Sobre Belo tiene {fmt_usd(sobre.saldo_boveda_usd)} guardados en dólares."
+            texto = f"{host.nombre} te recuerda que en tu sobre Belo tienes {fmt_usd(sobre.saldo_boveda_usd)} guardados en dólares."
         whatsapp_receptor(db, sobre, texto, t)
         return True
     return False
 
 
-# ───────────────────────── procesamiento del reloj (vencimientos, liberaciones, clawback) ─────────────────────────
+# ───────────────────────── seguridad del cobro ─────────────────────────
 
 
-def recordatorios_activos(sobre: Sobre) -> bool:
-    return sobre.recordatorio_host_activo or sobre.recordatorio_receptor_activo
+def hay_riesgo(db: Session, sobre: Sobre, t: datetime) -> bool:
+    """Señal de que alguien podría estar presionando a la víctima: 2+ códigos pedidos o algún intento fallido en 10 minutos."""
+    desde = t - timedelta(minutes=10)
+    otps = db.execute(select(Otp).where(Otp.sobre_id == sobre.id, Otp.creado_en >= desde)).scalars().all()
+    return len(otps) >= 2 or sum(o.intentos for o in otps) >= 1
+
+
+def palabra_correcta(db: Session, sobre: Sobre, texto: str | None) -> bool:
+    """La palabra familiar es la del código de seguridad de la relación; se acepta «MANGO-42» o solo «MANGO»."""
+    esperado = normalizar_palabra(sobre.codigo_seguridad)
+    dado = normalizar_palabra(texto)
+    if not dado:
+        return False
+    solo_palabra = re.sub(r"\d+$", "", esperado)
+    return dado in (esperado, solo_palabra)
+
+
+def confirmar_identidad(db: Session, sobre: Sobre, receptor: Usuario, sesion: Sesion, datos: dict, t: datetime) -> tuple[bool, str]:
+    """Paso 2 del cobro: confirma quién eres antes de mostrar el monto. Devuelve (ok, mensaje); el llamador hace commit."""
+    nombres = (datos.get("nombres") or "").strip()
+    apellidos = (datos.get("apellidos") or "").strip()
+    documento = "".join(c for c in (datos.get("documento") or "").upper() if c.isalnum())
+    if len(nombres) < 2 or len(apellidos) < 2 or len(documento) < 5:
+        return False, "Revisa tus datos: nombre, apellido y número de documento."
+    if sobre.destinatario_documento and documento != sobre.destinatario_documento:
+        sesion.intentos_identidad += 1
+        if sesion.intentos_identidad == 1:
+            push_host(db, sobre, f"Alguien intentó abrir {nombre_sobre(sobre)} con un documento que no coincide con el que indicaste. No pasó nada con el dinero.", t)
+        if sesion.intentos_identidad >= 3:
+            sesion.expira_en = t - timedelta(seconds=1)
+            return False, "Demasiados intentos. Pide un código nuevo para volver a empezar."
+        return False, "El documento no coincide con el que indicó quien envió el sobre."
+    otro = db.execute(select(Usuario.id).where(Usuario.documento == documento, Usuario.id != receptor.id)).first()
+    if otro:
+        return False, "Ese documento ya está registrado con otro celular."
+    receptor.nombres, receptor.apellidos = nombres[:60], apellidos[:60]
+    receptor.nombre = f"{nombres} {apellidos}"[:80]
+    receptor.documento = documento
+    receptor.tipo_documento = (datos.get("tipo_documento") or "CC").upper()[:12]
+    if datos.get("correo"):
+        receptor.correo = datos["correo"][:80]
+    receptor.perfil_verificado = True
+    sesion.nivel = 2
+    if sobre.reclamado_en is None:
+        sobre.reclamado_en = t
+        rel = relacion_de(db, sobre.creador_id, sobre.destinatario_telefono)
+        if rel:
+            rel.reclamos += 1
+        push_host(db, sobre, f"{sobre.destinatario_nombre or primer_nombre(receptor.nombre)} abrió {nombre_sobre(sobre)} y confirmó su identidad.", t)
+    return True, ""
+
+
+# ───────────────────────── procesamiento del reloj ─────────────────────────
 
 
 def requiere_procesar_reloj(sobre: Sobre, tramos: list[TramoSobre], t: datetime) -> bool:
@@ -776,52 +1032,44 @@ def requiere_procesar_reloj(sobre: Sobre, tramos: list[TramoSobre], t: datetime)
         return t >= sobre.vence_fondeo_en
     if sobre.estado != Estado.ACTIVO:
         return False
-    for tr in tramos:
-        if tr.estado == EstadoTramo.PROGRAMADO and tr.habilitado_en <= t:
+    if any(tr.estado == EstadoTramo.PROGRAMADO and tr.habilitado_en <= t for tr in tramos):
+        return True
+    if sobre.reclamado_en is None and sobre.vence_reclamo_en is not None:
+        if t >= sobre.vence_reclamo_en:
             return True
-        if tr.estado == EstadoTramo.DISPONIBLE and tr.vence_en <= t:
-            return True
-        if tr.estado == EstadoTramo.DISPONIBLE and not tr.alerta_48h_enviada and t >= tr.vence_en - timedelta(hours=48):
+        if not sobre.alerta_reclamo_enviada and t >= sobre.vence_reclamo_en - timedelta(hours=48):
             return True
     return False
 
 
 def _evento(tipo: str, sobre: Sobre, texto: str, monto: Decimal = CERO, **extra) -> dict:
     return {
-        "tipo": tipo,
-        "sobre_id": sobre.id,
-        "titulo": sobre.titulo,
-        "token": sobre.token_reclamo or sobre.token_aporte,
-        "monto_usd": float(q(monto)),
-        "texto": texto,
-        **extra,
+        "tipo": tipo, "sobre_id": sobre.id, "titulo": sobre.titulo, "token": sobre.token_reclamo or sobre.token_aporte,
+        "monto_usd": float(q(monto)), "texto": texto, **extra,
     }
 
 
 def procesar_reloj_sobre(db: Session, sobre: Sobre, t: datetime) -> list[dict]:
     """Aplica todo lo que el reloj dispara sobre un sobre bloqueado. Devuelve los eventos para animar."""
     eventos: list[dict] = []
-    host = None
 
     if sobre.estado == Estado.FONDEANDO and t >= sobre.vence_fondeo_en:
-        host = bloquear_usuario(db, sobre.creador_id)
+        host = db.get(Usuario, sobre.creador_id)
         total = sobre.total_recaudado_usd
         sobre.acepta_aportes = False
-        if total > 0:
-            mover(db, host, Bolsillo.BELO_USD, total, "devolucion_vaca", f"Devolución de {nombre_sobre(sobre)} (venció sin cerrarse)", t, sobre.id)
-        sobre.total_devuelto_host_usd = total
-        cambiar_estado(db, sobre, Estado.DEVUELTO_TOTAL, f"Venció sin cerrarse: {fmt_usd(total)} devueltos al Host", t)
-        texto = f"{mayus(nombre_sobre(sobre))} venció sin completarse. Te devolvimos {fmt_usd(total)} a tu saldo Belo."
+        reembolsar(db, sobre, total, t, "el fondo venció sin llegar a la meta")
+        cambiar_estado(db, sobre, Estado.DEVUELTO_TOTAL, f"Venció: {fmt_usd(total)} devueltos a quienes aportaron", t)
+        texto = f"{mayus(nombre_sobre(sobre))} venció sin llegar a la meta. Cada persona recuperó lo que puso ({fmt_usd(total)} en total)."
         push_host(db, sobre, texto, t)
-        # A quienes les llegó el link se les avisa que la vaca venció (y cuándo).
+        # A quienes les llegó el link se les avisa que venció (y cuándo).
         invitados = db.execute(
             select(MensajeDemo.destinatario_telefono).where(MensajeDemo.url_accion == f"/a/{sobre.token_aporte}").distinct()
         ).scalars().all()
         for tel in invitados:
             enviar_mensaje(
                 db, tel, "Belo", Canal.WHATSAPP,
-                f"La vaca {nombre_sobre(sobre)} de {host.nombre} venció el {fmt_fecha(sobre.vence_fondeo_en)} sin llegar a la meta. "
-                f"Lo que se había juntado ({fmt_usd(total)}) volvió a {host.nombre}. Ya no se puede aportar.",
+                f"El fondo {nombre_sobre(sobre)} de {host.nombre} venció el {fmt_fecha(sobre.vence_fondeo_en)} sin llegar a la meta. "
+                f"Lo que se había juntado se devolvió a cada persona. Ya no se puede aportar.",
                 t, sobre_token=sobre.token_aporte,
             )
         eventos.append(_evento("devolucion_vaca", sobre, texto, total, destino_slug=host.slug_demo))
@@ -830,91 +1078,39 @@ def procesar_reloj_sobre(db: Session, sobre: Sobre, t: datetime) -> list[dict]:
     if sobre.estado != Estado.ACTIVO:
         return eventos
 
-    tramos = tramos_de(db, sobre.id)
-    receptor_slug = db.execute(select(Usuario.slug_demo).where(Usuario.telefono == sobre.destinatario_telefono)).scalar()
-    nombre_dest = sobre.destinatario_nombre or "Tu destinatario"
-    for tr in tramos:
-        if tr.estado == EstadoTramo.PROGRAMADO and tr.habilitado_en <= t:
-            tr.estado = EstadoTramo.DISPONIBLE
-            vence_ya = tr.vence_en <= t  # un salto largo del reloj la libera y la vence a la vez: solo se anuncia el clawback
-            if not vence_ya:
-                eventos.append(
-                    _evento("tramo_habilitado", sobre, f"Semana {tr.indice_semana} liberada ({fmt_usd(tr.monto_usd)})", tr.monto_usd,
-                            indice_semana=tr.indice_semana, destino_slug=receptor_slug)
-                )
-            if recordatorios_activos(sobre) and not vence_ya:
-                texto = (
-                    f"Recordatorio Sobre Belo: ya tienes listos los {fmt_usd(tr.monto_usd)} de la Semana {tr.indice_semana}. "
-                    f"Tienes {sobre.dias_gracia_reclamo} días para aceptarlos."
-                )
-                if sobre.saldo_boveda_usd > 0:
-                    texto += f" Tus {fmt_usd(sobre.saldo_boveda_usd)} anteriores siguen guardados."
-                whatsapp_receptor(db, sobre, texto, t)
-                eventos.append(_evento("recordatorio", sobre, texto, tr.monto_usd, indice_semana=tr.indice_semana, destino_slug=receptor_slug))
+    eventos.extend(liberar_tramos(db, sobre, t))
 
-        if tr.estado == EstadoTramo.DISPONIBLE and tr.vence_en <= t:
-            if host is None:
-                host = bloquear_usuario(db, sobre.creador_id)
-            tr.estado = EstadoTramo.DEVUELTO
-            tr.procesado_en = t
-            sobre.total_devuelto_host_usd = q(sobre.total_devuelto_host_usd + tr.monto_usd)
-            mover(
-                db, host, Bolsillo.BELO_USD, tr.monto_usd, "clawback_tramo",
-                f"Clawback Semana {tr.indice_semana} de {nombre_sobre(sobre)}: no se reclamó a tiempo", t, sobre.id,
-            )
-            texto = (
-                f"{nombre_dest} no reclamó la cuota de la Semana {tr.indice_semana} a tiempo. "
-                f"Te devolvimos {fmt_usd(tr.monto_usd)} a tu cuenta."
-            )
+    if sobre.reclamado_en is None and sobre.vence_reclamo_en is not None:
+        if t >= sobre.vence_reclamo_en:
+            host = db.get(Usuario, sobre.creador_id)
+            monto = _devolver_todo(db, sobre, t, "nadie abrió el sobre a tiempo")
+            texto = f"Nadie abrió {nombre_sobre(sobre)} a tiempo: {fmt_usd(monto)} volvieron a quienes aportaron."
             push_host(db, sobre, texto, t)
-            whatsapp_receptor(
-                db, sobre,
-                f"La cuota de la Semana {tr.indice_semana} ({fmt_usd(tr.monto_usd)}) volvió a {host.nombre} porque venció el plazo. "
-                + (f"Tus {fmt_usd(sobre.saldo_boveda_usd)} guardados siguen siendo tuyos." if sobre.saldo_boveda_usd > 0 else ""),
-                t,
-            )
-            eventos.append(
-                _evento("clawback_tramo", sobre, texto, tr.monto_usd, indice_semana=tr.indice_semana, destino_slug=host.slug_demo)
-            )
-        elif tr.estado == EstadoTramo.DISPONIBLE and not tr.alerta_48h_enviada and t >= tr.vence_en - timedelta(hours=48):
-            tr.alerta_48h_enviada = True
-            if recordatorios_activos(sobre):
-                texto = (
-                    f"Te quedan menos de 2 días para guardar los {fmt_usd(tr.monto_usd)} de la Semana {tr.indice_semana}. "
-                    f"Si no, vuelven a quien te los envió."
-                )
-                whatsapp_receptor(db, sobre, texto, t)
-                eventos.append(_evento("alerta_48h", sobre, texto, tr.monto_usd, indice_semana=tr.indice_semana, destino_slug=receptor_slug))
+            whatsapp_receptor(db, sobre, f"El sobre de {host.nombre} venció sin abrirse y el dinero volvió a quien lo envió.", t, con_link=False)
+            eventos.append(_evento("sobre_devuelto", sobre, texto, monto, destino_slug=host.slug_demo))
+            return eventos
+        if not sobre.alerta_reclamo_enviada and t >= sobre.vence_reclamo_en - timedelta(hours=48):
+            sobre.alerta_reclamo_enviada = True
+            texto = f"Te quedan menos de 2 días para abrir tu sobre. Si no, vuelve a quien te lo envió el {fmt_fecha(sobre.vence_reclamo_en)}."
+            whatsapp_receptor(db, sobre, texto, t)
+            eventos.append(_evento("alerta_48h", sobre, texto, destino_slug=db.get(Usuario, sobre.receptor_usuario_id).slug_demo))
 
-    estado_antes = sobre.estado
     actualizar_estado_final(db, sobre, t)
-    if sobre.estado == Estado.DEVUELTO_TOTAL and estado_antes != sobre.estado:
-        push_host(db, sobre, f"{mayus(nombre_sobre(sobre))}: ninguna cuota se reclamó, el 100 % volvió a tu saldo.", t)
     return eventos
 
 
 def vencer_y_habilitar_pendientes(db: Session, t: datetime | None = None) -> list[dict]:
     """Procesa en lote todos los sobres que el reloj afecta. El llamador hace commit."""
     t = t or ahora(db)
-    hay_tramo = exists().where(
-        TramoSobre.sobre_id == Sobre.id,
-        or_(
-            and_(TramoSobre.estado == EstadoTramo.PROGRAMADO, TramoSobre.habilitado_en <= t),
-            and_(
-                TramoSobre.estado == EstadoTramo.DISPONIBLE,
-                or_(TramoSobre.vence_en <= t, and_(TramoSobre.alerta_48h_enviada.is_(False), TramoSobre.vence_en <= t + timedelta(hours=48))),
-            ),
-        ),
+    hay_tramo = exists().where(TramoSobre.sobre_id == Sobre.id, TramoSobre.estado == EstadoTramo.PROGRAMADO, TramoSobre.habilitado_en <= t)
+    sin_abrir = and_(
+        Sobre.reclamado_en.is_(None), Sobre.vence_reclamo_en.is_not(None),
+        or_(Sobre.vence_reclamo_en <= t, and_(Sobre.alerta_reclamo_enviada.is_(False), Sobre.vence_reclamo_en <= t + timedelta(hours=48))),
     )
     sobres = (
         db.execute(
             select(Sobre)
-            .where(
-                or_(
-                    and_(Sobre.estado == Estado.FONDEANDO, Sobre.vence_fondeo_en <= t),
-                    and_(Sobre.estado == Estado.ACTIVO, hay_tramo),
-                )
-            )
+            .where(or_(and_(Sobre.estado == Estado.FONDEANDO, Sobre.vence_fondeo_en <= t), and_(Sobre.estado == Estado.ACTIVO, or_(hay_tramo, sin_abrir))))
             .order_by(Sobre.id)
             .with_for_update(skip_locked=True)
         )
@@ -934,24 +1130,19 @@ def desglose_tramos(tramos: list[TramoSobre]) -> dict:
     def suma(estado: str) -> Decimal:
         return q(sum((tr.monto_usd for tr in tramos if tr.estado == estado), CERO))
 
-    return {
-        "disponible": suma(EstadoTramo.DISPONIBLE),
-        "programado": suma(EstadoTramo.PROGRAMADO),
-        "aceptado": suma(EstadoTramo.ACEPTADO),
-        "devuelto": suma(EstadoTramo.DEVUELTO),
-    }
+    return {"liberado": suma(EstadoTramo.LIBERADO), "programado": suma(EstadoTramo.PROGRAMADO), "devuelto": suma(EstadoTramo.DEVUELTO)}
 
 
 def cuadre_sobre(sobre: Sobre, tramos: list[TramoSobre]) -> dict:
     """Invariante contable del sobre, al centavo.
 
-    total_recaudado = saldo_boveda + total_retirado + Σ DISPONIBLE + Σ PROGRAMADO + total_devuelto_host
-                      (+ total_liquidado_host en vacas de cobro, + lo recaudado mientras sigue FONDEANDO).
+    total_recaudado = saldo_boveda + total_retirado + Σ cuotas bloqueadas + total_devuelto
+                      (+ total_liquidado_host en fondos de cobro, + lo recaudado mientras sigue abierto).
     """
     d = desglose_tramos(tramos)
     en_fondeo = sobre.total_recaudado_usd if sobre.estado in (Estado.CREADO, Estado.FONDEANDO) else CERO
     derecha = q(
-        sobre.saldo_boveda_usd + sobre.total_retirado_usd + d["disponible"] + d["programado"]
+        sobre.saldo_boveda_usd + sobre.total_retirado_usd + d["programado"]
         + sobre.total_devuelto_host_usd + sobre.total_liquidado_host_usd + en_fondeo
     )
     return {"ok": derecha == q(sobre.total_recaudado_usd), "total_recaudado_usd": float(sobre.total_recaudado_usd), "suma_partes_usd": float(derecha)}

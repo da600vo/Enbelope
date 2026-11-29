@@ -3,92 +3,92 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Belo sin Fronteras · Simulador</title>
+  <title>Sobre Belo · Simulador</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body class="simulador">
 
-<header class="topbar">
+<header class="topbar" id="topbar">
   <div class="marca">
     <span class="logo">b</span>
     <div>
-      <b>Belo sin Fronteras</b>
-      <small>Vacas y sobres en dólares digitales</small>
+      <b>Sobre Belo</b>
+      <small>Plata sin fronteras, en dólares digitales</small>
     </div>
   </div>
 
-  <nav class="recorridos" aria-label="Recorridos guiados">
-    <span class="rotulo">Recorridos</span>
-    <button class="rec" data-caso="1"><i>1</i>Dividir gastos</button>
-    <button class="rec" data-caso="2"><i>2</i>Remesa a mamá</button>
-    <button class="rec" data-caso="3"><i>3</i>Vaca familiar</button>
-  </nav>
-
-  <div class="reloj" id="reloj" aria-label="Máquina del tiempo">
-    <div class="fecha">
+  <div class="timeline" id="timeline" aria-label="Línea de tiempo de la demo" data-tour="timeline">
+    <div class="tl-fecha">
       <b id="fecha-hoy">—</b>
       <small id="fecha-dia">Día 1</small>
     </div>
-    <div class="saltar">
-      <input type="range" id="slider-dias" min="0" max="30" value="0" aria-label="Días a avanzar">
-      <div class="saltar-pie">
-        <span id="slider-txt">Hoy</span>
-        <button id="ir" disabled>Ir</button>
+    <div class="tl-centro">
+      <div class="tl-tip" id="tl-tip"></div>
+      <div class="tl-pista" id="tl-pista" role="slider" aria-label="Avanzar el tiempo" aria-valuemin="0" aria-valuemax="30" aria-valuenow="0">
+        <div class="tl-ghost" id="tl-ghost"></div>
+        <div class="tl-fill" id="tl-fill"></div>
+        <div class="tl-punto" id="tl-punto"></div>
       </div>
+      <div class="tl-marcas" id="tl-marcas"></div>
     </div>
-    <div class="botones-dia">
+    <div class="tl-botones">
       <button data-dias="1">+1 día</button>
-      <button data-dias="7">+7 días</button>
-      <button data-dias="14">+14 días</button>
+      <button data-dias="7">+7</button>
+      <button data-dias="14">+14</button>
     </div>
   </div>
 
   <div class="acciones-top">
+    <button class="btn-top" id="btn-recorridos" aria-haspopup="true" aria-expanded="false" data-tour="recorridos"></button>
     <button class="btn-top" id="btn-panel" aria-expanded="false"></button>
     <button class="btn-top suave" id="reiniciar" title="Vuelve al día 1 con los saldos iniciales"></button>
+    <div class="menu oculto" id="menu-recorridos" role="menu"></div>
   </div>
 </header>
 
-<main class="stage">
-  <section class="col" aria-label="Tu celular">
-    <div class="col-head" id="cab-izq"></div>
-    <div class="telefono" id="tel-izq" data-modelo="isla">
-      <div class="pantalla tema-carlos" id="pantalla-izq">
-        <div class="notch"></div>
-        <div class="barra-estado" id="estado-izq"></div>
-        <div class="banners" id="banners-izq"></div>
-        <div class="app-host" id="app-izq"></div>
-        <nav class="dock" id="dock-izq"></nav>
-        <div class="overlay" id="overlay-izq"></div>
+<div class="stage-wrap" id="stage-wrap">
+  <main class="stage" id="stage">
+    <section class="col" aria-label="Tu celular">
+      <div class="col-head" id="cab-izq"></div>
+      <div class="telefono" id="tel-izq" data-modelo="isla">
+        <div class="pantalla tema-carlos" id="pantalla-izq">
+          <div class="notch"></div>
+          <div class="barra-estado" id="estado-izq"></div>
+          <div class="banners" id="banners-izq"></div>
+          <div class="app-host" id="app-izq"></div>
+          <nav class="dock" id="dock-izq"></nav>
+          <div class="overlay" id="overlay-izq"></div>
+        </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="puente" id="puente" aria-label="Red entre los dos celulares">
-    <span class="rotulo-puente">Red</span>
-    <div class="conducto" id="conducto"></div>
-  </section>
+    <section class="puente" id="puente" aria-label="Red entre los dos celulares">
+      <span class="rotulo-puente">Red</span>
+      <div class="conducto" id="conducto"></div>
+    </section>
 
-  <section class="col" aria-label="Celulares de los contactos">
-    <div class="col-head" id="cab-der"></div>
-    <div class="telefono" id="tel-der" data-modelo="punch">
-      <div class="pantalla tema-valentina" id="pantalla-der">
-        <div class="notch"></div>
-        <div class="barra-estado" id="estado-der"></div>
-        <div class="banners" id="banners-der"></div>
-        <div class="app-host" id="app-der"><div id="vista-der" class="vista-der"></div><div id="marcos-der" class="marcos-der"></div></div>
-        <nav class="dock" id="dock-der"></nav>
-        <div class="overlay" id="overlay-der"></div>
+    <section class="col" aria-label="Celulares de los contactos">
+      <div class="col-head" id="cab-der"></div>
+      <div class="telefono" id="tel-der" data-modelo="punch">
+        <div class="pantalla tema-valentina" id="pantalla-der">
+          <div class="notch"></div>
+          <div class="barra-estado" id="estado-der"></div>
+          <div class="banners" id="banners-der"></div>
+          <div class="app-host" id="app-der"><div id="vista-der" class="vista-der"></div><div id="marcos-der" class="marcos-der"></div></div>
+          <nav class="dock" id="dock-der"></nav>
+          <div class="overlay" id="overlay-der"></div>
+        </div>
       </div>
-    </div>
-  </section>
-</main>
+    </section>
+  </main>
+</div>
 
-<aside class="panel" id="panel" aria-label="Panel técnico" aria-hidden="true">
+<aside class="panel" id="panel" aria-label="Panel técnico y de negocio" aria-hidden="true">
   <div class="panel-cab">
     <div class="tabs-panel" id="tabs-panel">
       <button data-tab="belo">Para Belo</button>
       <button data-tab="libros">Libro contable</button>
+      <button data-tab="tasas">Tasas</button>
       <button data-tab="red">Red</button>
     </div>
     <button class="btn-icono" id="cerrar-panel" aria-label="Cerrar panel"></button>
@@ -97,9 +97,13 @@
 </aside>
 
 <div id="tour" class="tour oculto"></div>
+<div id="toasts"></div>
 
 <script src="/static/config.js"></script>
 <script src="/static/common.js"></script>
 <script src="/static/simulador.js"></script>
+<script src="/static/sim-belo.js"></script>
+<script src="/static/sim-tours.js"></script>
+<script>iniciar();</script>
 </body>
 </html>

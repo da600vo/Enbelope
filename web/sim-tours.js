@@ -6,6 +6,7 @@ const ATAQUES = {
   1: { titulo: "Reenviar el link", texto: "Alguien reenvía el link del sobre de Doña Gladys a este número e intenta abrirlo." },
   2: { titulo: "Pedirle el código a la víctima", texto: "Le escribe a Doña Gladys para que le dé el código del SMS. Aunque lo logre, ¿entra?" },
   3: { titulo: "Hacerse pasar por Carlos", texto: "Escribe como si fuera Carlos, con prisa y pidiendo plata o un código." },
+  4: { titulo: "Interceptar los SMS de la víctima", texto: "Si alguien consigue que le pasen el número de Doña Gladys a su chip (SIM swap), los SMS le llegan a él. No pasa solo: aquí se prueba, y se ve si alcanza." },
 };
 
 const sobreDeGladys = () => (S.E.perfiles.gladys.sobres_para_mi || []).find((l) => ["ACTIVO", "LIQUIDADO"].includes(l.estado)) || null;
@@ -26,7 +27,8 @@ function vistaLaboratorio() {
     <div class="lab-objetivo"><b>Objetivo: Doña Gladys</b><br><span class="tenue">${objetivo ? `Tiene un sobre de Carlos: «${esc(objetivo.titulo || "Sobre")}».` : "Todavía no tiene ningún sobre. Carlos debe enviarle uno primero."}</span>
       ${objetivo ? "" : `<div style="margin-top:8px"><button class="btn chico" data-acc="lab-crear">Crear un sobre de prueba</button></div>`}</div>
     ${tarjetas}
-    <button class="btn chico suave" data-acc="lab-limpiar">Limpiar resultados</button></div>`;
+    <button class="btn chico suave" data-acc="lab-limpiar">Limpiar resultados</button>
+    ${S.lab.sim ? `<button class="btn chico peligro" data-acc="lab-sim-off">Dejar de interceptar los SMS</button>` : ""}</div>`;
   return pantallaApp(`<div class="cab-app"><b>Laboratorio de ataques</b></div>`, cuerpo);
 }
 
@@ -48,6 +50,7 @@ const smsDe = (slug) => perfil(slug).mensajes.filter((m) => m.canal === "SMS_OTP
 async function accionLab(el) {
   const acc = el.dataset.acc;
   if (acc === "lab-limpiar") { S.lab.pasos = {}; return pintarDer(); }
+  if (acc === "lab-sim-off") { S.lab.sim = false; return pintarDer(); }
   if (acc === "lab-crear") { try { await crearSobreRapido(); } catch (e) { toast(e.message, "error"); } return; }
   const id = acc.replace("lab-", "");
   if (ATAQUES[id]) await ejecutarAtaque(id);
@@ -96,6 +99,22 @@ async function ejecutarAtaque(id) {
       } catch (e) {
         pasoLab(id, e.datos?.requiere_palabra ? "ok" : "no", e.datos?.requiere_palabra ? "Belo pide además la palabra de la familia, que solo conocen Carlos y su mamá." : e.message);
         pasoLab(id, "no", "Sin la palabra, el código solo no sirve.", "Detenido: con señales raras se pide un segundo dato que no viaja por mensajes.");
+      }
+    } else if (id === "4") {
+      pasoLab(id, "info", "Cambia el chip de Doña Gladys por uno suyo. Desde ahora, sus SMS le llegan también a este celular.");
+      S.lab.sim = true;
+      pasoLab(id, "info", "Pide el código del sobre dos veces. El SMS aparece en Mensajes, en «Interceptado».");
+      for (let i = 0; i < 2; i++) { try { await api(`/sobres/${token}/otp`, { method: "POST" }); } catch {} }
+      await refrescar({ actor: "intruso" }); await espera(DELAY_RED_MS + 300);
+      const codigo = smsDe("gladys").map((m) => m.codigo_otp).filter(Boolean).pop();
+      pasoLab(id, "info", `Lee el código ${codigo || ""} sin que Doña Gladys lo sepa. Esto sí funcionó.`);
+      await pausa();
+      try {
+        await api(`/sobres/${token}/verificar`, { method: "POST", body: { codigo: codigo || "000000" } });
+        pasoLab(id, "no", "Entró al sobre. Esto no debería pasar.");
+      } catch (e) {
+        pasoLab(id, e.datos?.requiere_palabra ? "ok" : "no", e.datos?.requiere_palabra ? "Pero Belo pide la palabra de la familia, que no viaja por SMS." : e.message);
+        pasoLab(id, "no", "Con el SMS solo no alcanza.", "Detenido: por eso el sobre no depende solo del celular. Interceptar los SMS da el código, no la palabra ni el documento.");
       }
     } else {
       const texto = "Mami, soy Carlos, cambié de número. Estoy en apuros, mándame ya mismo el código que te llegó o consígname plata urgente.";
@@ -173,7 +192,23 @@ const gladysAbreSobre = async () => {
   S.appDer.gladys = "mensajes"; S.hilo.gladys = "p:carlos"; pintarDer(); await espera(600);
 };
 
+const verCelular = (slug, app) => async () => { await cambiarPerfil(slug); if (app) S.appDer[slug] = app; pintarDer(); await espera(400); };
+
 const TOURS = {
+  intro: {
+    nombre: "Conoce la demo", sub: "Un vistazo rápido, sin mover plata", num: "i", sinReset: true,
+    pasos: [
+      { sel: "#cab-izq", titulo: "Este es tu celular", texto: "Eres Carlos, vives en Estados Unidos y tienes la app de Belo con $500 en dólares digitales. Desde aquí puedes enviar sobres con plata, reunir fondos con tus amigos y hablar con tus contactos.", antes: volverInicio },
+      { sel: "[data-tour=btn-sobre]", titulo: "Enviar sobre: lo principal", texto: "Mandas dólares a alguien por un link, aunque no tenga banco ni app. Puedes ponerlos tú solo o entre varios." },
+      { sel: "[data-tour=btn-fondo]", titulo: "Reunir fondos", texto: "Pides plata entre varias personas o divides una cuenta que ya pagaste." },
+      { sel: "#cab-der", titulo: "Estos son tus contactos", texto: "Toca cualquiera para ver su celular. Cada uno tiene su país, su moneda y su banco. Ahora estamos viendo a João, en Brasil.", antes: verCelular("joao", "mensajes") },
+      { sel: "#dock-der", titulo: "Las apps de cada celular", texto: "Abajo están las apps a las que puedes entrar en cada celular: Mensajes, Navegador y Billetera." },
+      { sel: "#dock-der", titulo: "Mensajes", texto: "Aquí llegan los mensajes de tus amigos y los códigos de confirmación por SMS.", antes: verCelular("joao", "mensajes") },
+      { sel: "#dock-der", titulo: "Billetera", texto: "Aquí ves la plata que has recibido o la que tienes en tu banco o en tu cuenta.", antes: verCelular("joao", "billetera") },
+      { sel: "#timeline", titulo: "Controla el tiempo", texto: "Avanza días para ver cómo se liberan las cuotas semanales o vencen los sobres. Aquí no pasa nada hasta que lo pidas." },
+      { sel: "#btn-recorridos", titulo: "¡Ahora pruébalo!", texto: "Elige un recorrido y mira un caso completo, paso a paso: un sobre entre varios, una remesa a mamá, dividir una cuenta o un ataque de seguridad.", antes: verCelular("valentina", "mensajes") },
+    ],
+  },
   dividir: {
     nombre: "Dividir una cuenta", sub: "Carlos cobra a sus amigos lo que le toca a cada uno", num: "1",
     pasos: [
@@ -246,9 +281,13 @@ const TOURS = {
   },
 };
 
+const ORDEN_MENU = ["varios", "remesa", "dividir", "seguridad"];
+
 function conectarTours() {
   const menu = $("#menu-recorridos");
-  menu.innerHTML = Object.entries(TOURS).map(([k, t]) => `<button role="menuitem" data-tour-caso="${k}"><i>${t.num}</i><span><b>${t.nombre}</b><small>${t.sub}</small></span></button>`).join("");
+  const item = (k, num) => `<button role="menuitem" data-tour-caso="${k}"><i>${num}</i><span><b>${TOURS[k].nombre}</b><small>${TOURS[k].sub}</small></span></button>`;
+  menu.innerHTML = ORDEN_MENU.map((k, i) => item(k, i + 1)).join("") + `<div class="menu-sep"></div>` + item("intro", "?");
+  $("#btn-recorridos").classList.add("pruebame");
   $("#btn-recorridos").onclick = (ev) => {
     ev.stopPropagation();
     const abrir = menu.classList.contains("oculto");
@@ -264,16 +303,24 @@ function conectarTours() {
   document.addEventListener("click", (ev) => { if (!ev.target.closest("#menu-recorridos, #btn-recorridos")) menu.classList.add("oculto"); });
   $("#tour").addEventListener("click", (ev) => {
     const a = ev.target.closest("[data-tour-acc]")?.dataset.tourAcc;
-    if (a === "salir") cerrarTour();
+    if (a === "salir") salirTour();
     else if (a === "atras") mostrarPaso(Math.max(0, TOUR.i - 1), { sinAntes: true });
     else if (a === "sig") tourSiguiente();
   });
-  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && TOUR.activo) cerrarTour(); });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && TOUR.activo) salirTour(); });
 }
 
-function iniciarTour(caso) {
+const estadoLimpio = () => S.E && S.E.sobres.length === 0 && S.E.reloj.dias_avanzados === 0 && Object.values(S.E.perfiles).every((p) => p.mensajes.length === 0 && p.enviados.length === 0);
+
+async function iniciarTour(caso) {
+  if (TOUR.activo) return;
+  const t = TOURS[caso];
+  if (!t.sinReset && !estadoLimpio()) {
+    if (!confirm("Los recorridos empiezan desde cero. Se reiniciará la demo (saldos, sobres y mensajes). ¿Seguimos?")) return;
+    await reiniciarDemo();
+  }
   TOUR.caso = caso;
-  TOUR.pasos = TOURS[caso].pasos;
+  TOUR.pasos = t.pasos;
   TOUR.i = 0;
   TOUR.activo = true;
   $("#tour").classList.remove("oculto");
@@ -284,6 +331,14 @@ function cerrarTour() {
   TOUR.activo = false;
   $("#tour").classList.add("oculto");
   $("#tour").innerHTML = "";
+}
+
+// Salir a mitad de un recorrido deja todo como estaba antes de empezar: la demo vuelve a su estado inicial.
+async function salirTour() {
+  const caso = TOUR.caso;
+  cerrarTour();
+  if (!TOURS[caso].sinReset) await reiniciarDemo();
+  else { await cambiarPerfil("valentina"); S.appDer.valentina = "mensajes"; pintarDer(); }
 }
 
 const elementoDelPaso = (paso) => (typeof paso.sel === "function" ? paso.sel() : $(paso.sel));
@@ -307,6 +362,10 @@ function tourReposicionar() {
 function pintarTour(el, paso, cargando) {
   const raiz = $("#tour");
   const total = TOUR.pasos.length;
+  if (cargando) {
+    raiz.innerHTML = `<div class="tour-capa"></div><div class="tour-cargando"><span class="punto"></span>${esc(paso.titulo)}</div>`;
+    return;
+  }
   const r = el ? el.getBoundingClientRect() : null;
   const pad = 8, ancho = 320, vw = window.innerWidth, vh = window.innerHeight;
   const hueco = r ? `left:${r.left - pad}px;top:${r.top - pad}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px` : "left:50%;top:50%;width:0;height:0";
@@ -337,7 +396,7 @@ function pintarTour(el, paso, cargando) {
 async function tourSiguiente() {
   const paso = TOUR.pasos[TOUR.i];
   if (paso.alSiguiente) {
-    pintarTour(elementoDelPaso(paso), paso, true);
+    pintarTour(null, paso, true);
     try { await paso.alSiguiente(); } catch (e) { toast(e.message, "error"); }
   }
   if (TOUR.i >= TOUR.pasos.length - 1) return cerrarTour();

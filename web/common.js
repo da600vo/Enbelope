@@ -57,6 +57,8 @@ const ICONOS = {
   calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  play: '<path d="M8 5.5v13l11-6.5-11-6.5z"/>',
+  warn: '<path d="M12 3.5l9.5 16.5h-19L12 3.5z"/><path d="M12 10v4.5M12 17.5v.01"/>',
   book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M8 17h11"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14-4M4 4v4h4M4 13a8 8 0 0 0 14 4M20 20v-4h-4"/>',
   lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
@@ -96,7 +98,7 @@ const bandera = (pais, px = 28) =>
 // ───────── personas: la foto de cada una es la bandera de su país ─────────
 
 const PERSONAS = {
-  carlos: { nombre: "Carlos", completo: "Carlos Castro", pais: "CO" },
+  carlos: { nombre: "Carlos", completo: "Carlos", pais: "US" },
   joao: { nombre: "João", completo: "João Silva", pais: "BR" },
   valentina: { nombre: "Valentina", completo: "Valentina Gómez", pais: "CO" },
   thiago: { nombre: "Thiago", completo: "Thiago Pérez", pais: "AR" },

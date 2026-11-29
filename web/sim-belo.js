@@ -54,16 +54,14 @@ function vistaBeloInicio() {
       <div class="fila entre"><span class="tenue">Hola, Carlos</span>
         <button class="perfil-btn" data-acc="perfil" data-tour="perfil">${avatar("carlos", 22)}<span>Perfil verificado</span>${ico("chev", "mini")}</button></div>
       <div class="saldo">${fmtUSD(c.saldo_usd)}<small>USD₮</small></div>
-      <div class="tenue">Aprox. ${fmtLocal(aLocal(c.saldo_usd, "COP"), "COP")} · ${esc(c.belotag)}</div>
+      <div class="tenue">${esc(c.belotag)}</div>
       <div class="mini-saldos"><div><small>En sobres y fondos</small><b>${fmtUSD(c.reservado_en_sobres_usd)}</b></div><div><small>Recuperado</small><b>${fmtUSD(c.recuperado_vencidos_usd)}</b></div></div>
     </div>`;
   const cuerpo = `
-    <div class="acciones-belo">
-      <button class="accion" data-acc="nuevo-sobre" data-tour="btn-sobre">
-        <span class="acc-ico">${ico("envelope")}</span><b>Enviar sobre</b><span>Manda dólares a alguien, aunque no tenga banco ni app.</span></button>
-      <button class="accion" data-acc="nuevo-fondo" data-tour="btn-fondo">
-        <span class="acc-ico">${ico("users")}</span><b>Reunir fondos</b><span>Pide plata a varios o divide una cuenta.</span></button>
-    </div>
+    <button class="accion-grande" data-acc="nuevo-sobre" data-tour="btn-sobre">
+      <span class="acc-ico">${ico("envelope")}</span><span><b>Enviar sobre</b><span class="sub">Manda dólares a alguien, aunque no tenga banco ni app.</span></span></button>
+    <button class="accion-fila" data-acc="nuevo-fondo" data-tour="btn-fondo">
+      ${ico("users")}<span><b>Reunir fondos</b><small>Pide plata a varios o divide una cuenta.</small></span></button>
     <div class="seccion-t">Tus sobres y fondos</div>
     ${sobres.length ? sobres.map(htmlTarjetaSobre).join("") : `<div class="vacio chico">Todavía no creaste ninguno.</div>`}
     <div class="seccion-t">Actividad</div>
@@ -178,6 +176,21 @@ function partirCentavos(total, k) {
   return Array.from({ length: k }, (_, i) => base + (i < resto ? 1 : 0));
 }
 
+// Reparte por partes iguales los campos de porcentaje o monto (lo que se ve apenas se elige el modo).
+function igualar() {
+  const r = calcularReparto();
+  const n = F.invitar.length;
+  F.valores = {};
+  if (!n || !r.total || !["PORCENTAJE", "MONTO"].includes(F.reparto)) return;
+  const MC = Math.round(r.total * 100);
+  const dividir = !esSobreVista() && F.modo === "DIVIDIR";
+  const pool = dividir ? MC : MC - Math.round(Number(F.inicial || 0) * 100);
+  const partes = partirCentavos(pool, dividir ? n + 1 : n);
+  F.invitar.forEach((sl, i) => {
+    F.valores[sl] = F.reparto === "MONTO" ? (partes[i] / 100).toFixed(2) : String(Math.round((partes[i] / MC) * 10000) / 100);
+  });
+}
+
 function pagoElegido() { return (S.pagos || []).find((p) => p.id === F.pago) || null; }
 
 function calcularReparto() {
@@ -247,8 +260,8 @@ function htmlReparto(r) {
   const filas = F.invitar.map((s) => {
     const c = contactoInfo(s);
     let ctrl;
-    if (r.reparto === "PORCENTAJE") ctrl = `<input type="number" min="0" max="100" step="0.01" data-v="${s}" value="${F.valores[s] ?? ""}" placeholder="%" aria-label="Porcentaje de ${esc(c.nombre)}">`;
-    else if (r.reparto === "MONTO") ctrl = `<input type="number" min="0" step="0.01" data-v="${s}" value="${F.valores[s] ?? ""}" placeholder="USD₮" aria-label="Monto de ${esc(c.nombre)}">`;
+    if (r.reparto === "PORCENTAJE") ctrl = `<input type="text" inputmode="decimal" data-v="${s}" value="${F.valores[s] ?? ""}" placeholder="%" aria-label="Porcentaje de ${esc(c.nombre)}">`;
+    else if (r.reparto === "MONTO") ctrl = `<input type="text" inputmode="decimal" data-v="${s}" value="${F.valores[s] ?? ""}" placeholder="USD₮" aria-label="Monto de ${esc(c.nombre)}">`;
     else if (r.reparto === "ABIERTO") ctrl = `<span class="fijo tenue chico">Libre</span>`;
     else ctrl = `<span class="fijo" data-calc="${s}">${fmtUSD(r.cuotas[s] || 0)}</span>`;
     return `<div class="persona-reparto">${avatar(s, 30)}<div class="quien">${esc(c.nombre)}<small data-eq="${s}">${r.reparto === "ABIERTO" ? "Pone lo que quiera" : equivLocal(s, r.cuotas[s] || 0)}</small></div>${r.reparto === "PORCENTAJE" || r.reparto === "MONTO" ? `<span class="calculado" data-calc="${s}">${fmtUSD(r.cuotas[s] || 0)}</span>` : ""}${ctrl}</div>`;
@@ -288,8 +301,15 @@ function bloqueEntrega() {
   return `${grupo("Cuándo lo recibe", `<div class="chips"><button type="button" class="chip ${F.entrega === "INMEDIATO" ? "activo" : ""}" data-set="entrega" data-valor="INMEDIATO">Todo hoy</button>${[2, 4, 8].map((k) => `<button type="button" class="chip ${F.entrega === "SEMANAL" && F.semanas === k ? "activo" : ""}" data-semanas="${k}">${k} semanas</button>`).join("")}</div>`,
       n > 1 ? `${n} cuotas de ${fmtUSD(cuota)}, una cada semana. Lo liberado es suyo y no vence.` : "Todo queda disponible apenas abra el sobre.")}
     ${grupo("Tipo de sobre", segmentos("cancelable", [[true, "Cancelable"], [false, "Garantizado"]]).replace(/data-valor="true"/g, 'data-valor="1" data-bool=1').replace(/data-valor="false"/g, 'data-valor="0" data-bool=1'),
-      F.cancelable ? "Puedes cancelar lo que todavía no se libere. Lo ya liberado es de la otra persona." : "Nadie puede quitarle nada: ni tú. Se entrega tal como lo programaste.")}
+      (F.cancelable ? "Si cambias de idea, lo que todavía no llegó a la otra persona vuelve a ti." : "Nadie puede quitarle nada: ni tú. Se entrega tal como lo programaste.") + ` <button type="button" class="link-btn" data-acc="ver-mini">¿Cómo funciona?</button>`)}
     ${grupo("Si nadie lo abre, vuelve a ti en", chips("gracia", [[7, "7 días"], [14, "14 días"], [30, "30 días"]]))}`;
+}
+
+function miniCancelar() {
+  return `<div class="mini-pagina" id="mini-cancel"><b>Cancelable o garantizado</b>
+    <p><b>Cancelable.</b> Tú mandas las cuotas en el tiempo. Mientras una cuota no se haya liberado, puedes cancelarla y vuelve a tu saldo. Si el sobre aún no lo abren, vuelve todo.</p>
+    <p><b>Lo ya liberado es de la otra persona.</b> Cuando una cuota se libera, pasa a ser suya y no puedes quitarla, aunque ella no la saque todavía. Tampoco vence.</p>
+    <p><b>Garantizado.</b> Ni tú puedes cancelar: la otra persona tiene la certeza de que recibirá todo en las fechas acordadas.</p></div>`;
 }
 
 function vistaFormSobre() {
@@ -308,6 +328,7 @@ function vistaFormSobre() {
     ${htmlResumen(r)}
     <p class="error oculto" id="error-crear"></p>
     <button class="btn bloque grande-btn" id="btn-crear" data-tour="crear" ${r.error ? "disabled" : ""}>Enviar sobre</button>
+    ${miniCancelar()}
   </form>`;
   return pantallaApp(cabForm("Enviar sobre", "Dólares para alguien"), cuerpo);
 }
@@ -447,7 +468,7 @@ function conectarIzq() {
       F[k] = el.dataset.bool ? v === "1" : el.dataset.num ? Number(v) : v;
       if (k === "entrega" && v === "INMEDIATO") F.semanas = 1;
       if (k === "modo") { F.reparto = "EQUITATIVO"; F.valores = {}; if (v === "DIVIDIR" && !S.pagos) cargarPagos(); }
-      if (k === "reparto") F.valores = {};
+      if (k === "reparto") { F.reparto = v; igualar(); }
       if (k === "quien" && v === "VARIOS" && Number(F.monto) < 1) F.monto = 100;
       return pintarIzq();
     }
@@ -457,6 +478,7 @@ function conectarIzq() {
       case "dock": S.appIzq = el.dataset.app; S.vistaIzq = "inicio"; return pintarIzq();
       case "nuevo-sobre": S.vistaIzq = "sobre"; return pintarIzq();
       case "nuevo-fondo": S.vistaIzq = "fondo"; F.reparto = "EQUITATIVO"; F.valores = {}; return pintarIzq();
+      case "ver-mini": { const m = $("#mini-cancel"); if (m) { m.scrollIntoView({ behavior: "smooth", block: "start" }); m.classList.add("resalta"); } return; }
       case "perfil": S.vistaIzq = "perfil"; return pintarIzq();
       case "cerrar-form": S.vistaIzq = "inicio"; return pintarIzq();
       case "hilo": S.hilo.carlos = el.dataset.hilo; return pintarIzq();
@@ -465,10 +487,10 @@ function conectarIzq() {
       case "chat-con": S.hoja = null; S.hilo.carlos = `p:${el.dataset.slug}`; return pintarIzq();
       case "verificar-msg": return verificarMensaje(el.dataset.id);
       case "elegir": S.hoja = { lado: "izq", tipo: "contactos", campo: el.dataset.campo }; return pintarIzq();
-      case "elegir-pago": F.pago = Number(el.dataset.id); return pintarIzq();
+      case "elegir-pago": F.pago = Number(el.dataset.id); igualar(); return pintarIzq();
       case "contacto": {
         const slug = el.dataset.slug;
-        if (el.dataset.campo === "invitar") { F.invitar = F.invitar.includes(slug) ? F.invitar.filter((x) => x !== slug) : [...F.invitar, slug]; }
+        if (el.dataset.campo === "invitar") { F.invitar = F.invitar.includes(slug) ? F.invitar.filter((x) => x !== slug) : [...F.invitar, slug]; igualar(); }
         else { F.dest = slug; S.hoja = null; }
         return pintarIzq();
       }
@@ -491,7 +513,7 @@ function conectarIzq() {
   pant.addEventListener("input", (ev) => {
     const t = ev.target;
     if (t.closest(".compositor")) { S.borrador[`carlos|${S.hilo.carlos}`] = t.value; return; }
-    if (t.dataset?.v) { F.valores[t.dataset.v] = t.value; return actualizarResumen(); }
+    if (t.dataset?.v) { F.valores[t.dataset.v] = t.value.replace(",", "."); return actualizarResumen(); }
     const k = t.dataset?.f;
     if (!k) return;
     F[k] = t.type === "checkbox" ? t.checked : t.value;

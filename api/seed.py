@@ -28,9 +28,9 @@ COLUMNAS_REQUERIDAS = {
 # slug: datos + bolsillos iniciales exactos
 ACTORES: dict[str, dict] = {
     "carlos": dict(
-        nombre="Carlos Castro", nombres="Carlos", apellidos="Castro", telefono="+573001112233", tipo_documento="CC",
-        documento="10203040", correo="carlos.castro@ejemplo.com", tiene_cuenta_belo=True, belotag="$carlos.co", pais_iso="CO",
-        moneda_local="COP", riel_preferido="BELOTAG", identificador_riel="$carlos.co",
+        nombre="Carlos", nombres="Carlos", apellidos="Reyes", telefono="+12025550143", tipo_documento="PASAPORTE",
+        documento="X12345678", correo="carlos@ejemplo.com", tiene_cuenta_belo=True, belotag="$carlos.us", pais_iso="US",
+        moneda_local="USD", riel_preferido="BELOTAG", identificador_riel="$carlos.us",
         saldo_usd=Decimal("500.00"), saldo_local=CERO, saldo_efectivo_cop=CERO,
     ),
     "joao": dict(
@@ -52,7 +52,7 @@ ACTORES: dict[str, dict] = {
         saldo_usd=Decimal("150.00"), saldo_local=CERO, saldo_efectivo_cop=CERO,
     ),
     "gladys": dict(  # la mamá de Carlos: sin banco ni app
-        nombre="Gladys Castro", nombres="Gladys", apellidos="Castro", telefono="+573105550199", tipo_documento="CC",
+        nombre="Gladys Ortiz", nombres="Gladys", apellidos="Ortiz", telefono="+573105550199", tipo_documento="CC",
         documento="43555666", correo=None, tiene_cuenta_belo=False, belotag=None, pais_iso="CO",
         moneda_local="COP", riel_preferido="EFECTIVO", identificador_riel=None,
         saldo_usd=CERO, saldo_local=CERO, saldo_efectivo_cop=CERO,

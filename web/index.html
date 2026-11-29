@@ -3,17 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sobre Belo · Simulador</title>
+  <title>enbelope · Demo</title>
+  <link rel="icon" href="/static/enbelope.webp">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body class="simulador">
 
 <header class="topbar" id="topbar">
   <div class="marca">
-    <span class="logo">b</span>
+    <a class="logo-marca" href="/" title="Volver al inicio"><img src="/static/enbelope.webp" alt="enbelope"></a>
     <div>
-      <b>Sobre Belo</b>
-      <small>Plata sin fronteras, en dólares digitales</small>
+      <b>Plata sin fronteras</b>
+      <small>Demo interactiva</small>
     </div>
   </div>
 
@@ -23,7 +24,6 @@
       <small id="fecha-dia">Día 1</small>
     </div>
     <div class="tl-centro">
-      <div class="tl-tip" id="tl-tip"></div>
       <div class="tl-pista" id="tl-pista" role="slider" aria-label="Avanzar el tiempo" aria-valuemin="0" aria-valuemax="30" aria-valuenow="0">
         <div class="tl-ghost" id="tl-ghost"></div>
         <div class="tl-fill" id="tl-fill"></div>
@@ -48,8 +48,9 @@
 
 <div class="stage-wrap" id="stage-wrap">
   <main class="stage" id="stage">
-    <section class="col" aria-label="Tu celular">
-      <div class="col-head" id="cab-izq"></div>
+    <section class="col info-col" aria-label="Tu celular" id="cab-izq" data-tour="info-izq"></section>
+
+    <section class="col" aria-label="Celular de Carlos">
       <div class="telefono" id="tel-izq" data-modelo="isla">
         <div class="pantalla tema-carlos" id="pantalla-izq">
           <div class="notch"></div>
@@ -67,8 +68,7 @@
       <div class="conducto" id="conducto"></div>
     </section>
 
-    <section class="col" aria-label="Celulares de los contactos">
-      <div class="col-head" id="cab-der"></div>
+    <section class="col" aria-label="Celular del contacto elegido">
       <div class="telefono" id="tel-der" data-modelo="punch">
         <div class="pantalla tema-valentina" id="pantalla-der">
           <div class="notch"></div>
@@ -80,6 +80,8 @@
         </div>
       </div>
     </section>
+
+    <section class="col info-col" aria-label="Contactos de Carlos" id="cab-der"></section>
   </main>
 </div>
 

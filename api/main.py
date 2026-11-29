@@ -1034,6 +1034,11 @@ app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
 @app.get("/", include_in_schema=False)
 def pagina_inicio():
+    return FileResponse(WEB_DIR / "landing.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/demo", include_in_schema=False)
+def pagina_demo():
     return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 

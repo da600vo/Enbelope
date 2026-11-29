@@ -6,13 +6,13 @@ const DELAY_RED_MS = 1500;
 const $ = (sel, raiz = document) => raiz.querySelector(sel);
 const $$ = (sel, raiz = document) => [...raiz.querySelectorAll(sel)];
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
-const ALTO_NATURAL = 872, ANCHO_NATURAL = 884;
+const ALTO_NATURAL = 734, ANCHO_NATURAL = 1440;
 
 // ───────── cómo es cada celular ─────────
 
 const PERFIL_UI = {
   carlos: { op: "Belo Móvil", bateria: 84, modelo: "isla", apps: ["mensajes", "belo"], marco: "#2a2a2a",
-    rol: "Vive fuera de Colombia y usa la app de Belo.", empieza: "$500.00 USD₮ en su cuenta" },
+    rol: "Vive en Estados Unidos y usa la app de Belo.", empieza: "$500.00 USD₮ en su cuenta" },
   gladys: { op: "Tigo", bateria: 23, modelo: "viejo", apps: ["mensajes", "navegador", "billetera"], marco: "#cfc7b2", banco: "Mi dinero",
     rol: "Mamá de Carlos, en Colombia. No tiene banco ni app: solo puede sacar en efectivo.", empieza: "sin saldo" },
   valentina: { op: "Claro", bateria: 91, modelo: "punch", apps: ["mensajes", "navegador", "billetera"], marco: "#3a2b2b", banco: "Billetera Bre-B",
@@ -260,7 +260,7 @@ function pintarBarraSuperior(E) {
 }
 
 function conectarTimeline() {
-  const pista = $("#tl-pista"), ghost = $("#tl-ghost"), tip = $("#tl-tip");
+  const pista = $("#tl-pista"), ghost = $("#tl-ghost");
   let arrastrando = false, objetivo = 0;
   const calcular = (ev) => {
     const r = pista.getBoundingClientRect();
@@ -272,17 +272,15 @@ function conectarTimeline() {
       ghost.style.display = "block";
       ghost.style.left = `${base}%`;
       ghost.style.width = `${pct - base}%`;
-      tip.style.display = "block";
-      tip.style.left = `${Math.min(92, Math.max(8, pct))}%`;
-      tip.textContent = `${fmtDia(sumarDias(S.E.reloj.ahora_iso, objetivo - dias))} · en ${objetivo - dias} día${objetivo - dias === 1 ? "" : "s"}`;
-    } else { ghost.style.display = "none"; tip.style.display = "none"; }
+      $("#fecha-dia").textContent = `Saltar a ${fmtDia(sumarDias(S.E.reloj.ahora_iso, objetivo - dias))}`;
+    } else { ghost.style.display = "none"; pintarTimeline(); }
   };
   pista.addEventListener("pointerdown", (ev) => { if (S.avanzando) return; arrastrando = true; pista.setPointerCapture(ev.pointerId); calcular(ev); });
   pista.addEventListener("pointermove", (ev) => { if (arrastrando) calcular(ev); });
   const soltar = () => {
     if (!arrastrando) return;
     arrastrando = false;
-    ghost.style.display = "none"; tip.style.display = "none";
+    ghost.style.display = "none"; pintarTimeline();
     const n = objetivo - S.E.reloj.dias_avanzados;
     if (n > 0) avanzarTiempo(n);
   };
@@ -372,8 +370,7 @@ function pintarPanel() {
     cuerpo.innerHTML = `<p class="panel-intro">Cada persona tiene su propio libro. Ningún peso, real o dólar aparece de la nada.</p>${filas}`;
   } else if (S.panelTab === "tasas") {
     const monedas = [...MONEDAS_UI, ...MAS_MONEDAS].filter((x) => x.codigo !== "USD");
-    cuerpo.innerHTML = `<p class="panel-intro">Cuánto vale 1 dólar digital (USD₮) hoy. El precio sale de Belo; el euro es simulado.</p>
-      <ul class="tasas-lista">${monedas.map((x) => { const t = (E.tasas || {})[x.codigo]; return `<li>${bandera(x.pais, 30)}<div><b>${x.nombre}</b><small>${t ? (t.fuente === "Belo" ? "Precio de Belo" : "Simulado") : ""}</small></div><span class="num">${t ? fmtLocal(t.mid, x.codigo) : "—"}<small>por 1 USD₮</small></span></li>`; }).join("")}</ul>
+    cuerpo.innerHTML = `<ul class="tasas-lista">${monedas.map((x) => { const t = (E.tasas || {})[x.codigo]; return `<li>${bandera(x.pais, 30)}<div><b>${x.nombre}</b><small>${t ? (t.fuente === "Belo" ? "Precio de Belo" : "Simulado") : ""}</small></div><span class="num">${t ? fmtLocal(t.mid, x.codigo) : "—"}<small>por 1 USD₮</small></span></li>`; }).join("")}</ul>
       <p class="nota">Cada pago congela su precio 15 minutos. El costo de cambio es la diferencia entre el precio de compra y el de venta.</p>`;
   } else {
     cuerpo.innerHTML = `<p class="panel-intro">Lo que ha cruzado entre los dos celulares.</p>
@@ -401,28 +398,40 @@ function bolsillosDe(slug, p) {
 function pintarCabeceras() {
   const c = PERFIL_UI.carlos;
   $("#cab-izq").innerHTML = `
-    <div class="cab-persona">
-      ${avatar("carlos", 54)}
-      <div class="cab-texto">
-        <span class="tag-tu">Tu celular</span>
-        <b class="cab-nombre">Carlos Castro</b>
-        <span class="cab-sub">$carlos.co</span>
-      </div>
-    </div>
-    <p class="cab-contexto">${esc(c.rol)} Empieza con ${esc(c.empieza)}.</p>`;
+    <div class="info-card">
+      <span class="tag-tu">Tu celular</span>
+      <div class="cab-persona">${avatar("carlos", 64)}<div class="cab-texto"><b class="cab-nombre">Carlos</b><span class="cab-sub">$carlos.us</span></div></div>
+      <p class="info-texto">${esc(c.rol)} Empieza con <b>${esc(c.empieza)}</b>.</p>
+      <div class="info-sub">Qué puede hacer</div>
+      <ul class="lista-info">
+        <li>${ico("envelope")}<span><b>Enviar sobre</b>Manda dólares a quien sea, con o sin banco.</span></li>
+        <li>${ico("users")}<span><b>Reunir fondos</b>Pide plata entre varios o divide una cuenta.</span></li>
+        <li>${ico("chat")}<span><b>Mensajes</b>Habla con sus contactos y recibe avisos.</span></li>
+      </ul>
+    </div>`;
   pintarCabDer();
 }
 
+const ROL_CORTO = { gladys: "Mamá · sin banco ni app", valentina: "Bogotá · paga con Bre-B", joao: "Brasil · paga con Pix", thiago: "Argentina · tiene Belo", intruso: "Número desconocido" };
+
 function pintarCabDer() {
   const ui = PERFIL_UI[S.activo];
-  const tabs = ORDEN_DER.map((slug) => {
+  const filas = ORDEN_DER.map((slug) => {
     const n = S.der?.perfiles?.[slug]?.no_leidos || 0;
-    return `<button class="sel-contacto ${S.activo === slug ? "activo" : ""}" data-slug="${slug}" role="tab" aria-selected="${S.activo === slug}">
-      ${avatar(slug, 46)}<span>${esc(PERSONAS[slug].nombre)}</span>${n ? `<i class="globo">${n}</i>` : ""}</button>`;
+    const peligro = slug === "intruso";
+    return `<button class="sel-contacto ${S.activo === slug ? "activo" : ""} ${peligro ? "peligro" : ""}" data-slug="${slug}" role="tab" aria-selected="${S.activo === slug}">
+      <span class="av-wrap">${avatar(slug, 46)}${n ? `<i class="globo">${n}</i>` : ""}</span>
+      <span class="sel-txt"><b>${esc(PERSONAS[slug].nombre)}</b><small>${esc(ROL_CORTO[slug])}</small></span>
+      ${peligro ? `<span class="pill-peligro">${ico("warn", "mini")} Peligro</span>` : ""}</button>`;
   }).join("");
   $("#cab-der").innerHTML = `
-    <div class="selector-contactos" id="panel-contactos" role="tablist" data-tour="contactos">${tabs}</div>
-    <p class="cab-contexto"><b>${esc(PERSONAS[S.activo].completo)}.</b> ${esc(ui.rol)} Empieza con ${esc(ui.empieza)}.</p>`;
+    <div class="info-card">
+      <div class="info-sub" style="margin-top:0">Contactos de Carlos</div>
+      <p class="info-texto" style="margin-top:2px">Toca uno para ver su celular.</p>
+      <div class="selector-contactos" id="panel-contactos" role="tablist" data-tour="contactos">${filas}</div>
+      <div class="info-sub">${esc(PERSONAS[S.activo].completo)}</div>
+      <p class="info-texto">${esc(ui.rol)} Empieza con <b>${esc(ui.empieza)}</b>.</p>
+    </div>`;
 }
 
 // ═════════════════════ dock y vistas comunes ═════════════════════
@@ -470,6 +479,10 @@ function construirHilos(slug) {
     get(m.de ? `p:${m.de}` : `s:${m.remitente_nombre}`, m.de ? { tipo: "persona", con: m.de } : { tipo: "sistema", nombre: m.remitente_nombre }).items.push({ ...m, mio: false });
   }
   for (const m of p.enviados) get(`p:${m.para}`, { tipo: "persona", con: m.para }).items.push({ ...m, mio: true });
+  if (slug === "intruso" && S.lab.sim) {
+    const nom = "Interceptado · SMS de Doña Gladys";
+    for (const m of S.E.perfiles.gladys.mensajes.filter((x) => x.canal === "SMS_OTP")) get(`s:${nom}`, { tipo: "sistema", nombre: nom }).items.push({ ...m, mio: false, leido: true });
+  }
   const abierto = S.hilo[slug];
   if (abierto && !hilos.has(abierto) && abierto.startsWith("p:")) get(abierto, { tipo: "persona", con: abierto.slice(2) });
   for (const h of hilos.values()) {
@@ -752,18 +765,22 @@ function entregarOtp(slug) {
   delete S.otpPendiente[slug];
 }
 
-async function reiniciar() {
-  if (!confirm("¿Reiniciar la demo? Se borran sobres y mensajes y todos vuelven a sus saldos iniciales (día 1).")) return;
+async function reiniciarDemo() {
   try {
     await api("/demo/reset", { method: "POST" });
     for (const k of Object.keys(S.url)) delete S.url[k];
     $$(".navegador-perfil").forEach((n) => n.remove());
-    ORDEN_DER.forEach((s) => { S.appDer[s] = "mensajes"; });
-    Object.assign(S, { E: null, visto: 0, prev: {}, firma: "", vistaIzq: "inicio", appIzq: "belo", hilo: {}, borrador: {}, hoja: null, red: [], claveVista: {}, verif: {}, lab: { pasos: {}, corriendo: null } });
+    ORDEN_DER.forEach((x) => { S.appDer[x] = "mensajes"; });
+    Object.assign(S, { E: null, visto: 0, prev: {}, firma: "", vistaIzq: "inicio", appIzq: "belo", hilo: {}, borrador: {}, hoja: null, red: [], claveVista: {}, verif: {}, lab: { pasos: {}, corriendo: null }, activo: "valentina" });
     reiniciarFormularios();
     await refrescar();
-    toast("Demo reiniciada: día 1", "ok");
   } catch (e) { toast(e.message, "error"); }
+}
+
+async function reiniciar() {
+  if (!confirm("¿Reiniciar la demo? Se borran sobres y mensajes y todos vuelven a sus saldos iniciales (día 1).")) return;
+  await reiniciarDemo();
+  toast("Demo reiniciada: día 1", "ok");
 }
 
 // ═════════════════════ mensajes desde las páginas dentro de los celulares ═════════════════════
@@ -789,7 +806,7 @@ window.addEventListener("message", async (ev) => {
 
 async function iniciar() {
   $("#btn-panel").innerHTML = `${ico("chart")}<span>Panel</span>`;
-  $("#btn-recorridos").innerHTML = `${ico("book")}<span>Recorridos</span>${ico("chevDown", "mini")}`;
+  $("#btn-recorridos").innerHTML = `${ico("play")}<span>¡Pruébame!</span>${ico("chevDown", "mini")}`;
   $("#reiniciar").innerHTML = `${ico("refresh")}<span>Reiniciar</span>`;
   $("#cerrar-panel").innerHTML = ico("close");
   pintarCabeceras();
@@ -821,5 +838,6 @@ async function iniciar() {
   cargarBasePublica();
   await refrescar();
   ajustar();
+  try { if (!sessionStorage.getItem("enbelope_intro")) { sessionStorage.setItem("enbelope_intro", "1"); setTimeout(() => iniciarTour("intro"), 500); } } catch {}
   setInterval(() => { if (!S.ocupado && !S.avanzando && !document.hidden && !TOUR.activo) refrescar(); }, 3000);
 }

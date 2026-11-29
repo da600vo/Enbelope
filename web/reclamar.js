@@ -12,8 +12,6 @@ const R = {
 };
 const raiz = document.getElementById("raiz");
 
-document.body.classList.remove("tema-web");
-document.body.classList.add(`tema-${ACTOR || "web"}`);
 if (EMBEBIDO) document.body.classList.add("embebido");
 
 const monedaReceptor = () => ({ BRL: "BRL", ARS: "ARS" }[R.yo?.moneda_local] || "COP");
@@ -138,7 +136,7 @@ function htmlIdentidad() {
       <div class="campo-flotante"><small>Tipo de documento</small><select id="f-tipo">${TIPOS_DOC.map(([v, t]) => `<option value="${v}" ${d.tipo_documento === v ? "selected" : ""}>${t}</option>`).join("")}</select><span class="flecha">${ico("chevDown", "mini")}</span></div>
       ${campo("f-documento", "Número de documento", d.documento, 'inputmode="numeric"')}
       ${campo("f-correo", "Correo electrónico (opcional)", d.correo, 'type="email"')}
-      <div class="captcha"><button type="button" id="captcha-check" aria-pressed="${R.captcha}">${R.captcha ? ico("check") : ""}</button><span>No soy un robot</span><small>Verificación<br>simulada</small></div>
+      <div class="captcha"><button type="button" id="captcha-check" aria-pressed="${R.captcha}">${R.captcha ? ico("check") : ""}</button><span>No soy un robot</span></div>
       ${R.error ? `<p class="error">${esc(R.error)}</p>` : ""}
       <button class="btn bloque grande-btn btn-timer" id="btn-identidad" ${R.captcha && !R.ocupado ? "" : "disabled"}><span>Confirmar mi identidad</span><small>Tiempo restante <span id="sesion-t">${mmss(seg)}</span></small></button>
     </div>
@@ -159,11 +157,16 @@ function htmlBoveda() {
       <div class="equiv">Aprox. ${fmtLocal(aLocal(b.saldo_boveda_usd, mon), mon)} · lo liberado no vence${b.programado_futuro_usd > 0 ? ` · faltan ${fmtUSD(b.programado_futuro_usd)} por liberarse` : ""}</div>
     </div>
     ${s.tramos.length > 1 || b.programado_futuro_usd > 0 ? `<div class="tarjeta"><h3>Tus cuotas</h3>${filas}
-      <div class="chico" style="margin-top:8px;color:var(--t-muted)">${s.cancelable ? `${esc(nombreHost())} puede cancelar las cuotas que todavía no se liberan. Lo ya liberado es tuyo.` : "Este sobre es garantizado: nadie puede quitarte nada."}</div></div>` : ""}
+      <div class="chico" style="margin-top:8px;color:var(--t-muted)">${s.cancelable ? `Las cuotas que aún no se liberan podrían cancelarse. Lo ya liberado es tuyo.` : "Este sobre es garantizado: nadie puede quitarte nada."} <a href="#como-cancelar" id="ver-cancelar">¿Cómo funciona?</a></div></div>` : ""}
     ${R.recibo ? htmlReciboRetiro() : htmlRetiro()}
     ${htmlAyuda()}
     <div class="tarjeta"><label class="switch">Recordarme cada semana<input type="checkbox" id="sw-recordar" ${s.recordatorio_receptor_activo ? "checked" : ""}></label></div>
-    <div class="proxima-vez">${ico("face")}<div><b>La próxima vez entra con tu rostro</b>Sin códigos ni contraseñas. Próximamente.</div></div>`;
+    <div class="proxima-vez">${ico("face")}<div><b>La próxima vez entra con tu rostro</b>Sin códigos ni contraseñas. Próximamente.</div></div>
+    <div class="tarjeta" id="como-cancelar"><h3>¿Qué pasa si ${esc(nombreHost())} cancela?</h3>
+      <div class="chico" style="color:var(--t-muted);line-height:1.55;margin-top:6px">
+        <p style="margin:0 0 8px"><b style="color:var(--t-text)">Lo que ya se liberó es tuyo.</b> Está en tu sobre, no vence y nadie puede quitarlo, aunque todavía no lo hayas sacado.</p>
+        <p style="margin:0 0 8px"><b style="color:var(--t-text)">Las cuotas futuras</b> (las que dicen «Se libera el…») solo se pueden cancelar si el sobre es <i>cancelable</i>. Si se cancelan, vuelven a quien las puso.</p>
+        <p style="margin:0"><b style="color:var(--t-text)">Si el sobre es garantizado</b>, nadie puede cancelarlo: recibirás todas las cuotas en sus fechas.</p></div></div>`;
 }
 
 function htmlRetiro() {
@@ -332,6 +335,7 @@ function conectar() {
   on("btn-identidad", confirmarIdentidad);
   on("captcha-check", () => { R.captcha = !R.captcha; pintar(); });
   on("btn-abrir-belo", abrirCuenta);
+  const vc = document.getElementById("ver-cancelar"); if (vc) vc.onclick = (ev) => { ev.preventDefault(); document.getElementById("como-cancelar").scrollIntoView({ behavior: "smooth" }); };
   on("btn-sacar", () => { R.confirmando = true; pintar(); });
   on("btn-cancelar-sacar", () => { R.confirmando = false; pintar(); });
   on("btn-confirmar-sacar", sacar);

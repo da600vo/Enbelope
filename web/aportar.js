@@ -8,8 +8,6 @@ const A = {
 };
 const raiz = document.getElementById("raiz");
 
-document.body.classList.remove("tema-web");
-document.body.classList.add(`tema-${ACTOR || "web"}`);
 if (EMBEBIDO) document.body.classList.add("embebido");
 
 const rielActual = () => RIEL_POR_MONEDA[A.moneda];

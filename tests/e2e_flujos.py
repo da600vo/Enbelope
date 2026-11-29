@@ -92,7 +92,7 @@ class E2E:
         e = self.req("POST", "/demo/reset")
         p = e["perfiles"]
         assert set(p) == {"carlos", "joao", "valentina", "thiago", "gladys", "intruso"}, p.keys()
-        assert dec(p["carlos"]["saldo_usd"]) == D("500.00") and p["carlos"]["belotag"] == "$carlos.co" and p["carlos"]["perfil_verificado"]
+        assert dec(p["carlos"]["saldo_usd"]) == D("500.00") and p["carlos"]["belotag"] == "$carlos.us" and p["carlos"]["perfil_verificado"]
         assert dec(p["valentina"]["saldo_local"]) == D("800000.00") and p["valentina"]["moneda_local"] == "COP"
         assert dec(p["joao"]["saldo_local"]) == D("1500.00") and p["joao"]["moneda_local"] == "BRL"
         assert dec(p["thiago"]["saldo_usd"]) == D("150.00") and p["thiago"]["moneda_local"] == "ARS" and p["thiago"]["tiene_cuenta_belo"]
@@ -159,7 +159,7 @@ class E2E:
     def esc2_cobro_seguro(self):
         print("Escenario 2 · Cobro en dos pasos, palabra familiar y confirmación del destinatario")
         info = self.req("GET", "/destinatarios/consultar", token=self.tk_carlos, params={"telefono": "+57 310 555 0199"})
-        assert info["primer_envio"] and info["limite_usd"] == 200 and info["nombre_enmascarado"] == "Gladys C*****" and not info["tiene_cuenta_belo"]
+        assert info["primer_envio"] and info["limite_usd"] == 200 and info["nombre_enmascarado"] == "Gladys O****" and not info["tiene_cuenta_belo"]
         self.crear_sobre(422, modo_fondeo="INDIVIDUAL", destino_fondos="BOVEDA_RECEPTOR", monto_inicial_usd=300, destinatario_telefono="+573110001111")
         self.crear_sobre(422, modo_fondeo="INDIVIDUAL", destino_fondos="BOVEDA_RECEPTOR", monto_inicial_usd=10)
         self.crear_sobre(422, modo_fondeo="INDIVIDUAL", destino_fondos="COBRO_HOST", monto_inicial_usd=10)
@@ -200,7 +200,7 @@ class E2E:
         codigo = self.ultimo_sms("gladys")
         d = self.req("POST", f"/sobres/{tok}/verificar", 403, json={"codigo": codigo})
         assert d["requiere_palabra"]
-        d = self.req("POST", f"/sobres/{tok}/verificar", 403, json={"codigo": codigo, "palabra": "TUCAN"})
+        d = self.req("POST", f"/sobres/{tok}/verificar", 403, json={"codigo": codigo, "palabra": "ZZZQX"})
         assert d["requiere_palabra"]
         palabra = re.sub(r"[^A-Za-z]", "", self.codigo.split(" ")[1].split("-")[0])
         v = self.req("POST", f"/sobres/{tok}/verificar", json={"codigo": codigo, "palabra": palabra})

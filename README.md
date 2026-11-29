@@ -1,4 +1,4 @@
-# Sobre Belo · plata sin fronteras en dólares digitales (USD₮)
+# enbelope · plata sin fronteras en dólares digitales (USD₮)
 
 Hackathon 30X · Reto Belo «Plata sin fronteras». Mover, **guardar** y usar plata entre países de LATAM, también para quien
 nunca tuvo banco.
@@ -35,7 +35,7 @@ copy .env.example .env          # DATABASE_URL=postgresql://sobre:sobre@localhos
 iniciar.bat                     # o: .venv\Scripts\python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 
-- Simulador: http://localhost:8000 · Swagger: http://localhost:8000/docs
+- Inicio (cómo funciona): http://localhost:8000 · Demo: http://localhost:8000/demo · Swagger: http://localhost:8000/docs
 - Con `DEMO_MODE=true` la API revisa el esquema al arrancar y, si está viejo, hace `drop_all → create_all → seed`. `db/schema.sql`
   es el DDL de referencia generado desde `api/models.py`.
 - `--workers 1` es obligatorio (sesiones demo y cotizaciones congeladas viven en memoria).
@@ -61,20 +61,21 @@ $env:PYTHONIOENCODING="utf-8"; .venv\Scripts\python tests\e2e_flujos.py
 tiempo, cancelación parcial, sobre entre varios con reembolso proporcional, vencimientos, lectura sin lock, chat y verificador,
 y el cuadre contable al centavo (Σ asientos == saldo en cada bolsillo).
 
-## El simulador (`/`)
+## El simulador (`/demo`)
 
 - **Izquierda:** el celular de Carlos con la app Belo (fondo oscuro, grises y dos verdes): **Enviar sobre**, **Reunir fondos**,
   **Perfil verificado** y **Mensajes**. **Derecha:** el celular de cada contacto, con su propio estilo, modelo (isla, notch,
   punch-hole, antiguo con botón), batería y operador. La foto de cada persona es la bandera de su país.
 - **Línea de tiempo** (arriba, centrada): nunca se reinicia, se llena como una barra de carga y avanza día por día con +1/+7/+14
-  o arrastrando. **Recorridos** (menú): Dividir una cuenta · Remesa a mamá · Sobre entre varios (y cancelar) · Seguridad
-  (laboratorio de ataques del Desconocido). **Panel** lateral: Para Belo, Libro contable, Tasas y Red. Los avisos tardan 1,5 s en
+  o arrastrando. **¡Pruébame!** (menú): Sobre entre varios · Remesa a mamá · Dividir una cuenta · Seguridad (laboratorio de ataques del
+  Desconocido, incluida la intercepción de SMS). Al entrar hay una introducción sin mover plata; salir a mitad de un recorrido
+  reinicia la demo. **Panel** lateral: Para Belo, Libro contable, Tasas y Red. Los avisos tardan 1,5 s en
   cruzar la red.
 - El escenario **se escala para que los dos celulares se vean completos** en cualquier ventana, sin scroll de página.
 
 | Persona | Rol | Inicia con |
 |---|---|---|
-| Carlos · `$carlos.co` | Con Belo, vive fuera de Colombia | $500,00 USD₮ y tres pagos anteriores |
+| Carlos · `$carlos.us` | Con Belo, vive en Estados Unidos | $500,00 USD₮ y tres pagos anteriores |
 | Doña Gladys | Su mamá. Sin banco ni app | Sin saldo |
 | Valentina · `@vale310` | Amiga en Bogotá, sin Belo | $800.000 COP |
 | João | Amigo en Brasil, sin Belo (Pix) | R$ 1.500,00 |

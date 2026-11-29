@@ -1,26 +1,30 @@
-// Utilidades compartidas por las tres páginas.
-// La sesión vive en sessionStorage: cada pestaña es "una persona" distinta,
-// así se puede probar el flujo con varios usuarios en el mismo navegador.
+// Utilidades compartidas: cliente HTTP con sesión por actor, formato multimoneda y de fechas,
+// íconos SVG, puente con el simulador (postMessage) y un generador de QR en SVG sin dependencias.
 
 const API = window.API_BASE || "";
+const PARAMS = new URLSearchParams(location.search);
+const ACTOR = PARAMS.get("actor"); // perfil demo cuando la página vive dentro de un celular simulado
+const EMBEBIDO = PARAMS.get("embed") === "1" && window.parent !== window;
+
+// ───────── sesión (una por actor: cada celular simulado es una persona distinta) ─────────
 
 const Sesion = {
-  get token() { try { return sessionStorage.getItem("sb_token"); } catch { return null; } },
-  guardar(token) { try { sessionStorage.setItem("sb_token", token); } catch {} },
-  cerrar() { try { sessionStorage.removeItem("sb_token"); } catch {} },
+  clave(extra = "") { return `sb_tok_${ACTOR || "self"}${extra ? "_" + extra : ""}`; },
+  get(extra) { try { return sessionStorage.getItem(this.clave(extra)); } catch { return null; } },
+  guardar(token, extra) { try { sessionStorage.setItem(this.clave(extra), token); } catch {} },
+  cerrar(extra) { try { sessionStorage.removeItem(this.clave(extra)); } catch {} },
 };
 
-async function api(path, { method = "GET", body } = {}) {
+async function api(path, { method = "GET", body, token } = {}) {
   const headers = { "Content-Type": "application/json" };
-  if (Sesion.token) headers.Authorization = "Bearer " + Sesion.token;
-  const r = await fetch(API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  if (token) headers.Authorization = "Bearer " + token;
+  const r = await fetch(API + path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   let data = null;
   try { data = await r.json(); } catch {}
   if (!r.ok) {
     let msg = `Error ${r.status}`;
     if (typeof data?.detail === "string") msg = data.detail;
     else if (Array.isArray(data?.detail)) msg = data.detail.map((d) => d.msg).join(". ");
-    if (r.status === 401) Sesion.cerrar();
     const e = new Error(msg);
     e.status = r.status;
     throw e;
@@ -28,82 +32,165 @@ async function api(path, { method = "GET", body } = {}) {
   return data;
 }
 
+// ───────── íconos (trazo uniforme, heredan el color del tema) ─────────
+
+const ICONOS = {
+  qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1"/>',
+  share: '<circle cx="18" cy="5.5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="18.5" r="2.6"/><path d="M8.3 10.7l7.4-3.9M8.3 13.3l7.4 3.9"/>',
+  bell: '<path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  checks: '<path d="M2.5 12.5L7 17l9-9.5"/><path d="M10.2 15.2l1.8 1.8 9-9.5"/>',
+  send: '<path d="M4 12l16-8-5 16-3.5-6.5z"/><path d="M11.5 13.5L20 4"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  chev: '<path d="M9 5l7 7-7 7"/>',
+  chevDown: '<path d="M5 9l7 7 7-7"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.2c2.5.3 4.5 2.4 4.5 5.8"/>',
+  envelope: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5L12 13l8.5-6.5"/>',
+  wallet: '<path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><circle cx="16.5" cy="13.5" r="1.2"/>',
+  chat: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-5 4V5.5z"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.5 5.7 3.5 9s-1 6.3-3.5 9c-2.5-2.7-3.5-5.7-3.5-9S9.5 5.7 12 3z"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M8 17h11"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14-4M4 4v4h4M4 13a8 8 0 0 0 14 4M20 20v-4h-4"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+  cash: '<rect x="3" y="7" width="18" height="10" rx="2"/><circle cx="12" cy="12" r="2.3"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.2"/>',
+  bank: '<path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>',
+  signal: '<path d="M4 20v-3M9 20v-6M14 20v-9M19 20V6"/>',
+};
+const ico = (nombre, cls = "") => `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[nombre] || ""}</svg>`;
+
+// ───────── personas ─────────
+
+const PERSONAS = {
+  carlos: { nombre: "Carlos", completo: "Carlos Castro", iniciales: "CC", color: "#7c3aed", pais: "CO" },
+  thiago: { nombre: "Thiago", completo: "Thiago Silva", iniciales: "TS", color: "#0f9d6b", pais: "BR" },
+  valentina: { nombre: "Valentina", completo: "Valentina Gómez", iniciales: "VG", color: "#e8645a", pais: "CO" },
+  martin: { nombre: "Martín", completo: "Martín Pérez", iniciales: "MP", color: "#4f46e5", pais: "AR" },
+  mama_rosa: { nombre: "Doña Rosa", completo: "Doña Rosa", iniciales: "DR", color: "#b7791f", pais: "CO" },
+  intruso: { nombre: "Desconocido", completo: "Desconocido", iniciales: "?", color: "#6b7280", pais: "" },
+};
+const avatar = (slug, px = 36) => {
+  const p = PERSONAS[slug] || { iniciales: "?", color: "#6b7280" };
+  return `<span class="avatar" style="--av:${p.color};width:${px}px;height:${px}px;font-size:${Math.round(px * 0.38)}px">${p.iniciales}</span>`;
+};
+const avatarBelo = (px = 36) => `<span class="avatar belo" style="width:${px}px;height:${px}px;font-size:${Math.round(px * 0.5)}px">b</span>`;
+
 // ───────── formato ─────────
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-const fmtNum = (n, dec = 2) => Number(n).toLocaleString("es-CO", { minimumFractionDigits: dec, maximumFractionDigits: dec });
-const fmtUSD = (n) => "USD " + fmtNum(n);
-const fmtUSDT = (n) => fmtNum(n) + " USDT";
+const TASAS_FIJAS = { USD: 1, COP: 4150, BRL: 5.8 };
 
-const ESTADOS = {
-  CREADO: "Creado",
-  RECIBIENDO_APORTES: "Recibiendo aportes",
-  LISTO: "Listo para reclamar",
-  RECLAMADO: "Reclamado",
-  VENCIDO: "Vencido",
-  DEVUELTO: "Devuelto",
-};
-const badge = (estado) => `<span class="badge e-${estado}">${ESTADOS[estado] || estado}</span>`;
-
-function tiempoRestante(iso) {
-  const ms = new Date(iso) - Date.now();
-  if (ms <= 0) return "vencido";
-  const s = Math.floor(ms / 1000);
-  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
-  if (d) return `${d} d ${h} h`;
-  if (h) return `${h} h ${m} min`;
-  return `${m}:${String(ss).padStart(2, "0")}`;
+function numES(n, dec) {
+  const v = Number(n || 0);
+  const ent = Math.trunc(Math.abs(v));
+  const miles = ent.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const signo = v < 0 ? "-" : "";
+  if (!dec) return signo + miles;
+  const cent = Math.round((Math.abs(v) - ent) * 100);
+  return `${signo}${miles},${String(cent).padStart(2, "0")}`;
 }
 
-// Actualiza cada segundo los elementos con data-vence="ISO".
-setInterval(() => {
-  document.querySelectorAll("[data-vence]").forEach((el) => {
-    el.textContent = "⏳ vence en " + tiempoRestante(el.dataset.vence);
-  });
-}, 1000);
+const fmtUSD = (n) => {
+  const v = Number(n || 0);
+  return `${v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+const fmtUSDT = (n) => fmtUSD(n) + " USD₮";
+
+function fmtLocal(n, moneda) {
+  const v = Number(n || 0);
+  if (moneda === "USD") return fmtUSDT(v);
+  if (moneda === "BRL") return `R$ ${numES(v, true)}`;
+  const conDec = Math.round(v * 100) % 100 !== 0;
+  return `$${numES(v, conDec)} ${moneda}`;
+}
+
+const aLocal = (usd, moneda) => Number(usd || 0) * (TASAS_FIJAS[moneda] || 1);
+
+// "+573504024984" -> "+57 350 402 4984"
+function fmtTel(tel) {
+  const t = String(tel || "").replace(/[^\d+]/g, "");
+  if (!t.startsWith("+")) return t.replace(/(\d{3})(?=\d)/g, "$1 ").trim();
+  const grupos = { "57": [3, 3, 4], "55": [2, 5, 4], "54": [1, 2, 4, 4], "34": [3, 3, 3], "1": [3, 3, 4] };
+  for (const cc of ["57", "55", "54", "34", "1"]) {
+    if (t.slice(1).startsWith(cc)) {
+      let resto = t.slice(1 + cc.length);
+      const partes = [];
+      for (const g of grupos[cc]) { if (!resto) break; partes.push(resto.slice(0, g)); resto = resto.slice(g); }
+      if (resto) partes.push(resto);
+      return `+${cc} ${partes.join(" ")}`;
+    }
+  }
+  return t.replace(/(\d{3})(?=\d)/g, "$1 ");
+}
+
+const TZ = "America/Bogota";
+const limpiarFecha = (t) => t.replace(/[.,]/g, "").replace(/ de /g, " ");
+const fmtDia = (iso) => limpiarFecha(new Date(iso).toLocaleDateString("es-CO", { weekday: "short", day: "numeric", month: "short", timeZone: TZ }));
+const fmtDiaCorto = (iso) => limpiarFecha(new Date(iso).toLocaleDateString("es-CO", { day: "numeric", month: "short", timeZone: TZ }));
+const fmtHora = (iso) => new Date(iso).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: TZ }).replace(/\s/g, " ");
+const claveDia = (iso) => new Date(iso).toLocaleDateString("es-CO", { timeZone: TZ });
+
+function fmtDuracion(seg) {
+  seg = Math.max(0, Math.round(seg));
+  const d = Math.floor(seg / 86400), h = Math.floor((seg % 86400) / 3600), m = Math.floor((seg % 3600) / 60);
+  if (d >= 1) return `${d} día${d === 1 ? "" : "s"}${h && d < 3 ? ` ${h} h` : ""}`;
+  if (h >= 1) return `${h} h ${m} min`;
+  return `${Math.max(1, m)} min`;
+}
+
+// Etiquetas del medio de pago como texto corto (sin banderas ni emojis).
+const RIELES = {
+  BELOTAG: { marca: "BELO", nombre: "$belotag", moneda: "USD", puente: "USD₮" },
+  BRE_B: { marca: "BRE-B", nombre: "Llave Bre-B", moneda: "COP", puente: "COLt" },
+  PIX: { marca: "PIX", nombre: "Pix", moneda: "BRL", puente: "BRAt" },
+};
+const SALIDAS = {
+  LLAVE_BRE_B: { marca: "BRE-B", nombre: "Llave Bre-B", moneda: "COP", icono: "key" },
+  PIX: { marca: "PIX", nombre: "Pix", moneda: "BRL", icono: "arrow" },
+  EFECTIVO_CORRESPONSAL: { marca: "EFECTIVO", nombre: "Efectivo en corresponsal", moneda: "COP", icono: "cash" },
+  A_MI_BELOTAG: { marca: "BELO", nombre: "Mi $belotag", moneda: "USD", icono: "wallet" },
+};
+const marcaRiel = (m) => `<span class="marca-riel">${esc(m)}</span>`;
+
+// Lenguaje simple para los estados.
+const ESTADOS = {
+  CREADO: ["Nueva", "gris"],
+  FONDEANDO: ["Juntando plata", "azul"],
+  ACTIVO: ["Activo", "verde"],
+  LIQUIDADO: ["Completo", "verde"],
+  DEVUELTO_TOTAL: ["Devuelto", "naranja"],
+  FINALIZADO: ["Terminado", "gris"],
+};
+const badgeEstado = (e) => `<span class="pill pill-${(ESTADOS[e] || [e, "gris"])[1]}">${(ESTADOS[e] || [e])[0]}</span>`;
+
+const TRAMO = {
+  ACEPTADO: ["Guardada", "verde"],
+  DISPONIBLE: ["Lista para guardar", "amarillo"],
+  PROGRAMADO: ["Programada", "gris"],
+  DEVUELTO: ["Devuelta", "naranja"],
+};
 
 function progreso(total, meta) {
-  if (!meta) return "";
-  const pct = Math.min(100, (total / meta) * 100);
-  return `<div class="progress"><div style="width:${pct}%"></div></div>
-          <div class="muted small">${fmtUSD(total)} de ${fmtUSD(meta)} · ${Math.floor((total / meta) * 100)}%</div>`;
+  const pct = meta > 0 ? Math.min(100, (total / meta) * 100) : 0;
+  return `<div class="barra"><div style="width:${pct}%"></div></div>`;
 }
 
-// ───────── tasas (simuladas, "en vivo") ─────────
-
-let TASAS = null;
-const alCambiarTasas = [];
-async function cargarTasas() {
-  try {
-    TASAS = await api("/tasas");
-    alCambiarTasas.forEach((fn) => fn(TASAS));
-  } catch {}
-}
-function iniciarTasas(cadaMs = 5000) {
-  cargarTasas();
-  setInterval(cargarTasas, cadaMs);
-}
-const usdA = (usd, moneda) => (TASAS ? usd * TASAS.monedas[moneda].por_usdt : null);
-const aUSD = (monto, moneda) => (TASAS ? Math.floor((monto / TASAS.monedas[moneda].por_usdt) * 100) / 100 : null);
-
-function opcionesMonedas(seleccionada) {
-  if (!TASAS) return "";
-  return Object.entries(TASAS.monedas)
-    .map(([c, m]) => `<option value="${c}" ${c === seleccionada ? "selected" : ""}>${c} · ${esc(m.pais)}</option>`)
-    .join("");
-}
-
-function prefMoneda(valor) {
-  try {
-    if (valor) localStorage.setItem("sb_moneda", valor);
-    return localStorage.getItem("sb_moneda") || "COP";
-  } catch { return valor || "COP"; }
-}
-
-// ───────── UI ─────────
+// ───────── UI mínima ─────────
 
 function toast(msg, tipo = "info") {
   let cont = document.getElementById("toasts");
@@ -116,101 +203,251 @@ function toast(msg, tipo = "info") {
   t.className = "toast " + tipo;
   t.textContent = msg;
   cont.appendChild(t);
-  setTimeout(() => t.remove(), 6000);
+  setTimeout(() => t.remove(), 5000);
 }
 
 async function copiar(texto) {
   try {
     await navigator.clipboard.writeText(texto);
-    toast("Link copiado 📋");
+    toast("Link copiado");
   } catch {
     prompt("Copia el link:", texto);
   }
 }
 
-const linkReclamo = (token) => `${location.origin}/s/${token}`;
-const linkAporte = (token) => `${location.origin}/a/${token}`;
+// Avisa al simulador (si esta página vive dentro de un celular simulado).
+function avisarSimulador(accion, detalle = {}) {
+  if (EMBEBIDO) window.parent.postMessage({ fuente: "belo-sobre", accion, actor: ACTOR, ...detalle }, location.origin);
+}
 
-// ───────── login / registro con OTP simulado ─────────
-// contexto: "registro" (cuenta nueva arranca con el bono) | "reclamo" (arranca en 0 + el sobre)
+function alMensajeSimulador(fn) {
+  window.addEventListener("message", (ev) => {
+    if (ev.origin !== location.origin || !ev.data || ev.data.fuente !== "simulador") return;
+    fn(ev.data);
+  });
+}
 
-function montarLogin(cont, { contexto = "registro", intro = "", onLogin }) {
-  const estado = { documento: "", telefono: "", nombre: "", nuevo: false };
+async function perfilDemo(slug) {
+  if (!slug) return null;
+  try {
+    const e = await api("/demo/estado");
+    return e.perfiles[slug] || null;
+  } catch { return null; }
+}
 
-  function paso1(error = "") {
-    cont.innerHTML = `
-      <form class="stack" id="f1">
-        ${intro}
-        <label>Documento de identidad
-          <input name="documento" required minlength="4" maxlength="32" autocomplete="off" value="${esc(estado.documento)}" placeholder="Ej. 1020304050">
-        </label>
-        ${error ? `<p class="error">${esc(error)}</p>` : ""}
-        <button>Continuar</button>
-      </form>`;
-    cont.querySelector("#f1").onsubmit = async (e) => {
-      e.preventDefault();
-      estado.documento = e.target.documento.value.trim();
-      try {
-        const r = await api("/auth/otp", { method: "POST", body: { documento: estado.documento } });
-        if (r.nuevo && !r.enviado) return pasoDatos();
-        estado.nuevo = r.nuevo;
-        paso2(r);
-      } catch (err) { paso1(err.message); }
-    };
+// ───────── QR en SVG (byte mode, corrección M, versiones 1–10) ─────────
+// Implementación propia siguiendo ISO/IEC 18004: Reed-Solomon sobre GF(256), patrones de función,
+// intercalado de bloques y elección de máscara por penalización.
+
+const QR = (() => {
+  const ECC_M = { porBloque: [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26], bloques: [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5], formato: 0 };
+
+  function modulosCrudos(ver) {
+    let r = (16 * ver + 128) * ver + 64;
+    if (ver >= 2) {
+      const n = Math.floor(ver / 7) + 2;
+      r -= (25 * n - 10) * n - 55;
+      if (ver >= 7) r -= 36;
+    }
+    return r;
+  }
+  const codewordsDatos = (ver) => Math.floor(modulosCrudos(ver) / 8) - ECC_M.porBloque[ver] * ECC_M.bloques[ver];
+
+  function gfMul(x, y) {
+    let z = 0;
+    for (let i = 7; i >= 0; i--) {
+      z = (z << 1) ^ ((z >>> 7) * 0x11d);
+      z ^= ((y >>> i) & 1) * x;
+    }
+    return z & 0xff;
+  }
+  function divisorRS(grado) {
+    const r = new Array(grado).fill(0);
+    r[grado - 1] = 1;
+    let raiz = 1;
+    for (let i = 0; i < grado; i++) {
+      for (let j = 0; j < r.length; j++) {
+        r[j] = gfMul(r[j], raiz);
+        if (j + 1 < r.length) r[j] ^= r[j + 1];
+      }
+      raiz = gfMul(raiz, 0x02);
+    }
+    return r;
+  }
+  function restoRS(datos, div) {
+    const r = div.map(() => 0);
+    for (const b of datos) {
+      const f = b ^ r.shift();
+      r.push(0);
+      div.forEach((c, i) => (r[i] ^= gfMul(c, f)));
+    }
+    return r;
   }
 
-  function pasoDatos(error = "") {
-    cont.innerHTML = `
-      <form class="stack" id="f1b">
-        <p><b>Es tu primera vez 👋</b> Creamos tu cuenta Belo con tu documento <b>${esc(estado.documento)}</b>.</p>
-        <label>Tu nombre <input name="nombre" required maxlength="80" value="${esc(estado.nombre)}"></label>
-        <label>Celular (te llega el código) <input name="telefono" required minlength="7" maxlength="32" value="${esc(estado.telefono)}" placeholder="+57 300 123 4567"></label>
-        ${error ? `<p class="error">${esc(error)}</p>` : ""}
-        <button>Enviar código</button>
-        <button type="button" class="link-btn" id="volver">← Cambiar documento</button>
-      </form>`;
-    cont.querySelector("#volver").onclick = () => paso1();
-    cont.querySelector("#f1b").onsubmit = async (e) => {
-      e.preventDefault();
-      estado.nombre = e.target.nombre.value.trim();
-      estado.telefono = e.target.telefono.value.trim();
-      try {
-        const r = await api("/auth/otp", { method: "POST", body: { documento: estado.documento, telefono: estado.telefono } });
-        if (!r.enviado) return pasoDatos("Revisa el número de celular");
-        estado.nuevo = true;
-        paso2(r);
-      } catch (err) { pasoDatos(err.message); }
-    };
+  function codificar(texto) {
+    const bytes = Array.from(new TextEncoder().encode(texto));
+    let ver = 1;
+    for (; ver <= 10; ver++) {
+      const bitsCont = ver < 10 ? 8 : 16;
+      if (4 + bitsCont + bytes.length * 8 <= codewordsDatos(ver) * 8) break;
+    }
+    if (ver > 10) throw new Error("Texto demasiado largo para el QR");
+    const cap = codewordsDatos(ver) * 8;
+    const bits = [];
+    const poner = (val, n) => { for (let i = n - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+    poner(0b0100, 4);
+    poner(bytes.length, ver < 10 ? 8 : 16);
+    bytes.forEach((b) => poner(b, 8));
+    poner(0, Math.min(4, cap - bits.length));
+    poner(0, (8 - (bits.length % 8)) % 8);
+    for (let pad = 0xec; bits.length < cap; pad ^= 0xec ^ 0x11) poner(pad, 8);
+    const datos = [];
+    for (let i = 0; i < bits.length; i += 8) datos.push(parseInt(bits.slice(i, i + 8).join(""), 2));
+
+    // bloques + ECC + intercalado
+    const nBloques = ECC_M.bloques[ver], eccLen = ECC_M.porBloque[ver];
+    const crudos = Math.floor(modulosCrudos(ver) / 8);
+    const nCortos = nBloques - (crudos % nBloques);
+    const largoCorto = Math.floor(crudos / nBloques);
+    const div = divisorRS(eccLen);
+    const bloques = [];
+    for (let i = 0, k = 0; i < nBloques; i++) {
+      const dat = datos.slice(k, k + largoCorto - eccLen + (i < nCortos ? 0 : 1));
+      k += dat.length;
+      const ecc = restoRS(dat, div);
+      if (i < nCortos) dat.push(0);
+      bloques.push(dat.concat(ecc));
+    }
+    const final = [];
+    for (let i = 0; i < bloques[0].length; i++) {
+      bloques.forEach((b, j) => { if (i !== largoCorto - eccLen || j >= nCortos) final.push(b[i]); });
+    }
+    return { ver, codewords: final };
   }
 
-  function paso2(otp, error = "") {
-    cont.innerHTML = `
-      <form class="stack" id="f2">
-        <p>Te enviamos un código por SMS al <b>${esc(otp.telefono_mask)}</b>.</p>
-        ${otp.codigo_demo ? `<div class="sms">📱 <b>SMS simulado</b> — Belo: tu código es <b class="mono">${otp.codigo_demo}</b>
-            <button type="button" class="link-btn" id="usar">usarlo</button></div>` : ""}
-        <label>Código de 6 dígitos <input name="codigo" required inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" class="mono"></label>
-        ${error ? `<p class="error">${esc(error)}</p>` : ""}
-        <button>Verificar</button>
-        <button type="button" class="link-btn" id="volver">← Volver</button>
-      </form>`;
-    const f = cont.querySelector("#f2");
-    cont.querySelector("#volver").onclick = () => paso1();
-    const usar = cont.querySelector("#usar");
-    if (usar) usar.onclick = () => (f.codigo.value = otp.codigo_demo);
-    f.codigo.focus();
-    f.onsubmit = async (e) => {
-      e.preventDefault();
-      try {
-        const r = await api("/auth/verificar", {
-          method: "POST",
-          body: { documento: estado.documento, codigo: f.codigo.value.trim(), nombre: estado.nombre || null, contexto },
-        });
-        Sesion.guardar(r.token);
-        onLogin(r);
-      } catch (err) { paso2(otp, err.message); }
+  function matriz(texto) {
+    const { ver, codewords } = codificar(texto);
+    const n = ver * 4 + 17;
+    const m = Array.from({ length: n }, () => new Array(n).fill(false));
+    const fn = Array.from({ length: n }, () => new Array(n).fill(false));
+    const set = (x, y, v) => { m[y][x] = v; fn[y][x] = true; };
+
+    for (let i = 0; i < n; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+    const finder = (cx, cy) => {
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const d = Math.max(Math.abs(dx), Math.abs(dy)), x = cx + dx, y = cy + dy;
+        if (x >= 0 && x < n && y >= 0 && y < n) set(x, y, d !== 2 && d !== 4);
+      }
     };
+    finder(3, 3); finder(n - 4, 3); finder(3, n - 4);
+    const pos = [];
+    if (ver > 1) {
+      const nA = Math.floor(ver / 7) + 2;
+      const paso = Math.ceil((ver * 4 + 4) / (nA * 2 - 2)) * 2;
+      pos.push(6);
+      for (let p = n - 7; pos.length < nA; p -= paso) pos.splice(1, 0, p);
+    }
+    pos.forEach((a, i) => pos.forEach((b, j) => {
+      if ((i === 0 && j === 0) || (i === 0 && j === pos.length - 1) || (i === pos.length - 1 && j === 0)) return;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(a + dx, b + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+    }));
+    const formato = (mask) => {
+      const dato = (ECC_M.formato << 3) | mask;
+      let r = dato;
+      for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537);
+      const bits = ((dato << 10) | r) ^ 0x5412;
+      const b = (i) => ((bits >>> i) & 1) !== 0;
+      for (let i = 0; i <= 5; i++) set(8, i, b(i));
+      set(8, 7, b(6)); set(8, 8, b(7)); set(7, 8, b(8));
+      for (let i = 9; i < 15; i++) set(14 - i, 8, b(i));
+      for (let i = 0; i < 8; i++) set(n - 1 - i, 8, b(i));
+      for (let i = 8; i < 15; i++) set(8, n - 15 + i, b(i));
+      set(8, n - 8, true);
+    };
+    formato(0);
+    if (ver >= 7) {
+      let r = ver;
+      for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1f25);
+      const bits = (ver << 12) | r;
+      for (let i = 0; i < 18; i++) {
+        const v = ((bits >>> i) & 1) !== 0, a = n - 11 + (i % 3), b = Math.floor(i / 3);
+        set(a, b, v); set(b, a, v);
+      }
+    }
+    let i = 0;
+    for (let der = n - 1; der >= 1; der -= 2) {
+      if (der === 6) der = 5;
+      for (let v = 0; v < n; v++) for (let j = 0; j < 2; j++) {
+        const x = der - j, arriba = ((der + 1) & 2) === 0, y = arriba ? n - 1 - v : v;
+        if (!fn[y][x] && i < codewords.length * 8) {
+          m[y][x] = ((codewords[i >>> 3] >>> (7 - (i & 7))) & 1) !== 0;
+          i++;
+        }
+      }
+    }
+    const invierte = [
+      (x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, (x) => x % 3 === 0, (x, y) => (x + y) % 3 === 0,
+      (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0, (x, y) => ((x * y) % 2) + ((x * y) % 3) === 0,
+      (x, y) => (((x * y) % 2) + ((x * y) % 3)) % 2 === 0, (x, y) => (((x + y) % 2) + ((x * y) % 3)) % 2 === 0,
+    ];
+    const aplicar = (k) => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (!fn[y][x] && invierte[k](x, y)) m[y][x] = !m[y][x]; };
+    let mejor = 0, menor = Infinity;
+    for (let k = 0; k < 8; k++) {
+      aplicar(k); formato(k);
+      const p = penalizacion(m, n);
+      if (p < menor) { menor = p; mejor = k; }
+      aplicar(k);
+    }
+    aplicar(mejor); formato(mejor);
+    return m;
   }
 
-  paso1();
+  function penalizacion(m, n) {
+    let p = 0;
+    const linea = (get) => {
+      for (let a = 0; a < n; a++) {
+        let run = 1;
+        for (let b = 1; b <= n; b++) {
+          if (b < n && get(a, b) === get(a, b - 1)) run++;
+          else { if (run >= 5) p += run - 2; run = 1; }
+        }
+        for (let b = 0; b + 10 < n + 1; b++) {
+          const s = [];
+          for (let k = 0; k < 11 && b + k < n; k++) s.push(get(a, b + k) ? 1 : 0);
+          const t = s.join("");
+          if (t === "10111010000" || t === "00001011101") p += 40;
+        }
+      }
+    };
+    linea((y, x) => m[y][x]);
+    linea((x, y) => m[y][x]);
+    let oscuros = 0;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      if (m[y][x]) oscuros++;
+      if (x < n - 1 && y < n - 1 && m[y][x] === m[y][x + 1] && m[y][x] === m[y + 1][x] && m[y][x] === m[y + 1][x + 1]) p += 3;
+    }
+    const total = n * n;
+    p += Math.floor(Math.abs(oscuros * 20 - total * 10) / total) * 10;
+    return p;
+  }
+
+  function svg(texto, { tam = 200, margen = 4 } = {}) {
+    const m = matriz(texto), n = m.length, lado = n + margen * 2;
+    let d = "";
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m[y][x]) d += `M${x + margen},${y + margen}h1v1h-1z`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${lado} ${lado}" width="${tam}" height="${tam}" shape-rendering="crispEdges" role="img" aria-label="Código QR"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  }
+
+  return { svg, matriz };
+})();
+
+// Base pública para los QR: si la API detecta la IP de la red local, el QR apunta ahí
+// (así un celular real en el mismo Wi-Fi puede escanearlo).
+let BASE_PUBLICA = location.origin;
+async function cargarBasePublica() {
+  try {
+    const r = await api("/demo/red");
+    if (r.base_url_lan && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) BASE_PUBLICA = r.base_url_lan;
+  } catch {}
+  return BASE_PUBLICA;
 }

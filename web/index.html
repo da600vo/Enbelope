@@ -3,86 +3,103 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sobre Belo</title>
+  <title>Belo sin Fronteras · Simulador</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
-<main>
-  <header class="top">
-    <h1>✉️ Sobre Belo <span class="demo-tag">DEMO · datos simulados</span></h1>
-    <div id="usuario-box" class="row"></div>
-  </header>
+<body class="simulador">
 
-  <!-- RF1: registro / login -->
-  <section id="vista-login" hidden>
-    <div class="card" style="max-width:440px;margin:0 auto">
-      <h2>Entra o crea tu cuenta</h2>
-      <p class="muted small">Las cuentas nuevas arrancan con <b>USD 100</b> simulados.
-        Tip: cada pestaña es una persona distinta, así puedes probar con varios usuarios.</p>
-      <div id="login"></div>
+<header class="topbar">
+  <div class="marca">
+    <span class="logo">b</span>
+    <div>
+      <b>Belo sin Fronteras</b>
+      <small>Vacas y sobres en dólares digitales</small>
+    </div>
+  </div>
+
+  <nav class="recorridos" aria-label="Recorridos guiados">
+    <span class="rotulo">Recorridos</span>
+    <button class="rec" data-caso="1"><i>1</i>Dividir gastos</button>
+    <button class="rec" data-caso="2"><i>2</i>Remesa a mamá</button>
+    <button class="rec" data-caso="3"><i>3</i>Vaca familiar</button>
+  </nav>
+
+  <div class="reloj" id="reloj" aria-label="Máquina del tiempo">
+    <div class="fecha">
+      <b id="fecha-hoy">—</b>
+      <small id="fecha-dia">Día 1</small>
+    </div>
+    <div class="saltar">
+      <input type="range" id="slider-dias" min="0" max="30" value="0" aria-label="Días a avanzar">
+      <div class="saltar-pie">
+        <span id="slider-txt">Hoy</span>
+        <button id="ir" disabled>Ir</button>
+      </div>
+    </div>
+    <div class="botones-dia">
+      <button data-dias="1">+1 día</button>
+      <button data-dias="7">+7 días</button>
+      <button data-dias="14">+14 días</button>
+    </div>
+  </div>
+
+  <div class="acciones-top">
+    <button class="btn-top" id="btn-panel" aria-expanded="false"></button>
+    <button class="btn-top suave" id="reiniciar" title="Vuelve al día 1 con los saldos iniciales"></button>
+  </div>
+</header>
+
+<main class="stage">
+  <section class="col" aria-label="Tu celular">
+    <div class="col-head" id="cab-izq"></div>
+    <div class="telefono" id="tel-izq" data-modelo="isla">
+      <div class="pantalla tema-carlos" id="pantalla-izq">
+        <div class="notch"></div>
+        <div class="barra-estado" id="estado-izq"></div>
+        <div class="banners" id="banners-izq"></div>
+        <div class="app-host" id="app-izq"></div>
+        <nav class="dock" id="dock-izq"></nav>
+        <div class="overlay" id="overlay-izq"></div>
+      </div>
     </div>
   </section>
 
-  <section id="vista-app" hidden>
-    <div class="grid">
-      <div>
-        <!-- Saldo -->
-        <div class="card">
-          <div class="row"><span class="muted">Tu saldo en dólares digitales</span>
-            <select id="moneda-ver" style="width:auto"></select></div>
-          <div class="saldo" id="saldo">—</div>
-          <div class="muted" id="saldo-local"></div>
-          <details class="small" style="margin-top:8px"><summary>Ver en todas las monedas</summary>
-            <table id="saldo-tabla"></table></details>
-        </div>
+  <section class="puente" id="puente" aria-label="Red entre los dos celulares">
+    <span class="rotulo-puente">Red</span>
+    <div class="conducto" id="conducto"></div>
+  </section>
 
-        <!-- RF2 / RF4: crear sobre -->
-        <div class="card">
-          <h2>Crear sobre</h2>
-          <form id="f-crear" class="stack">
-            <div class="segmented">
-              <label><input type="radio" name="tipo" value="simple" checked> ✉️ Sobre simple</label>
-              <label><input type="radio" name="tipo" value="vaca"> 🐄 Vaca</label>
-            </div>
-            <p class="muted small" id="tipo-ayuda"></p>
-            <label>Título <input name="titulo" maxlength="80" placeholder="Para mamá 💐"></label>
-            <label>Mensaje (opcional) <textarea name="mensaje" maxlength="280" rows="2" placeholder="Feliz cumpleaños, ma"></textarea></label>
-            <label id="lbl-monto">Monto (USD) <input name="monto" type="number" min="0" step="0.01" value="20"></label>
-            <div class="muted small" id="monto-local"></div>
-            <label id="lbl-meta" hidden>Meta de la vaca (USD) <input name="meta" type="number" min="0.01" step="0.01" value="150"></label>
-            <label>Documento de quien recibe (opcional)
-              <input name="destinatario" maxlength="32" placeholder="Si lo pones, solo esa persona puede reclamarlo">
-            </label>
-            <label>Vence en
-              <select name="vence">
-                <option value="2">⚡ DEMO 2 minutos</option>
-                <option value="10">10 minutos</option>
-                <option value="60">1 hora</option>
-                <option value="1440" selected>24 horas</option>
-                <option value="10080">7 días</option>
-              </select>
-            </label>
-            <p class="error" id="crear-error" hidden></p>
-            <button>Crear y generar link</button>
-          </form>
-        </div>
-      </div>
-
-      <div>
-        <div class="card">
-          <div class="row"><h2>Mis sobres</h2><span class="muted small live">se actualiza solo</span></div>
-          <div id="sobres"><p class="muted">Todavía no creaste sobres.</p></div>
-        </div>
-        <div class="grid" style="grid-template-columns:1fr 1fr">
-          <div class="card"><h2>Notificaciones</h2><ul class="list" id="notis"></ul></div>
-          <div class="card"><h2>Movimientos</h2><ul class="list" id="movs"></ul></div>
-        </div>
+  <section class="col" aria-label="Celulares de los contactos">
+    <div class="col-head" id="cab-der"></div>
+    <div class="telefono" id="tel-der" data-modelo="punch">
+      <div class="pantalla tema-valentina" id="pantalla-der">
+        <div class="notch"></div>
+        <div class="barra-estado" id="estado-der"></div>
+        <div class="banners" id="banners-der"></div>
+        <div class="app-host" id="app-der"><div id="vista-der" class="vista-der"></div><div id="marcos-der" class="marcos-der"></div></div>
+        <nav class="dock" id="dock-der"></nav>
+        <div class="overlay" id="overlay-der"></div>
       </div>
     </div>
   </section>
 </main>
+
+<aside class="panel" id="panel" aria-label="Panel técnico" aria-hidden="true">
+  <div class="panel-cab">
+    <div class="tabs-panel" id="tabs-panel">
+      <button data-tab="belo">Para Belo</button>
+      <button data-tab="libros">Libro contable</button>
+      <button data-tab="red">Red</button>
+    </div>
+    <button class="btn-icono" id="cerrar-panel" aria-label="Cerrar panel"></button>
+  </div>
+  <div class="panel-cuerpo" id="panel-cuerpo"></div>
+</aside>
+
+<div id="tour" class="tour oculto"></div>
+
 <script src="/static/config.js"></script>
 <script src="/static/common.js"></script>
-<script src="/static/dashboard.js"></script>
+<script src="/static/simulador.js"></script>
 </body>
 </html>

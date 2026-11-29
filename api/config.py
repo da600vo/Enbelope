@@ -1,6 +1,5 @@
 """Configuración leída de variables de entorno (o del archivo .env en la raíz)."""
 import os
-from decimal import Decimal
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -20,20 +19,22 @@ if DATABASE_URL.startswith("postgresql://"):
 elif DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
 
-# Saldo con el que arranca quien se registra "normal" (no desde un link de sobre).
-BONO_BIENVENIDA_USD = Decimal(os.getenv("BONO_BIENVENIDA_USD", "100"))
-
-# Modo demo: el OTP se devuelve en la respuesta (SMS simulado) y existe /demo/*.
+# Modo demo: existen /demo/*, los perfiles sembrados y el código OTP se guarda visible
+# en mensajes_demo para pintarlo en el SMS del celular simulado (nunca en la respuesta HTTP).
 DEMO_MODE = _bool("DEMO_MODE", True)
 
-OTP_TTL_MIN = int(os.getenv("OTP_TTL_MIN", "5"))
+OTP_TTL_MIN = int(os.getenv("OTP_TTL_MIN", "10"))
 OTP_MAX_INTENTOS = int(os.getenv("OTP_MAX_INTENTOS", "5"))
-SESION_TTL_HORAS = int(os.getenv("SESION_TTL_HORAS", "24"))
+# En horas del reloj virtual: 30 días para que la máquina del tiempo (+7/+14 días) no expulse a nadie.
+SESION_TTL_HORAS = int(os.getenv("SESION_TTL_HORAS", str(24 * 30)))
 
-# Cada cuántos segundos el proceso de fondo revisa sobres vencidos.
+# Cada cuántos segundos el proceso de fondo revisa tramos por liberar/vencer y vacas vencidas.
 VENCIMIENTO_INTERVALO_SEG = int(os.getenv("VENCIMIENTO_INTERVALO_SEG", "5"))
 
-# Orígenes permitidos si la página se despliega en otro dominio (p. ej. Vercel).
+# Orígenes permitidos si la página se despliega en otro dominio.
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
+
+# Puerto en el que corre uvicorn (para armar el link de la red local en los QR).
+PUERTO = int(os.getenv("PUERTO", "8000"))
 
 WEB_DIR = ROOT / "web"

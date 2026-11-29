@@ -105,7 +105,12 @@ echo "━━ 6/7 Firewall y HTTPS"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ufw allow OpenSSH >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null
 fi
-bash "$APP/deploy/configurar_caddy.sh" "$DOMINIO" "$N"
+# Si el VPS ya tiene Nginx sirviendo otros sitios, se publica con él (convive); si no, con Caddy.
+if systemctl is-active --quiet nginx; then
+  bash "$APP/deploy/configurar_nginx.sh" "$DOMINIO" "$N"
+else
+  bash "$APP/deploy/configurar_caddy.sh" "$DOMINIO" "$N"
+fi
 
 echo "━━ 7/7 Llave de deploy para GitHub Actions"
 HOME_E="$(getent passwd enbelope | cut -d: -f6)"

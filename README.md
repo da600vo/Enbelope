@@ -3,6 +3,9 @@
 Hackathon 30X · Reto Belo «Plata sin fronteras». Mover, **guardar** y usar plata entre países de LATAM, también para quien
 nunca tuvo banco.
 
+**Pruébalo en línea: https://72-60-115-6.sslip.io/** — la landing explica la idea y «Probar demo» te asigna una sala libre
+del simulador, sin registrarte.
+
 - **Enviar sobre.** Carlos (con cuenta Belo) manda dólares a alguien por un link, aunque no tenga banco ni app. Puede ponerlos
   **solo él** o **entre varios** (cada persona ve cuánto le toca). El dinero queda guardado en USD₮ dentro del sobre; la persona
   saca lo que necesita y el resto sigue protegido de la devaluación. Entrega en cuotas semanales, sobre **cancelable** (lo no
@@ -36,6 +39,7 @@ iniciar.bat                     # o: .venv\Scripts\python -m uvicorn api.main:ap
 ```
 
 - Inicio (cómo funciona): http://localhost:8000 · Demo: http://localhost:8000/demo · Swagger: http://localhost:8000/docs
+  (en local «Probar demo» va directo a `/demo`; el selector de salas solo actúa en el servidor)
 - Con `DEMO_MODE=true` la API revisa el esquema al arrancar y, si está viejo, hace `drop_all → create_all → seed`. `db/schema.sql`
   es el DDL de referencia generado desde `api/models.py`.
 - `--workers 1` es obligatorio (sesiones demo y cotizaciones congeladas viven en memoria).
@@ -57,7 +61,7 @@ uv pip install --python .pg\venv\Scripts\python.exe pgserver
 $env:PYTHONIOENCODING="utf-8"; .venv\Scripts\python tests\e2e_flujos.py
 ```
 
-11 escenarios, 24 verificaciones: dividir cuenta, cobro en dos pasos con palabra familiar, bóveda y solo-efectivo, máquina del
+11 escenarios, 24 verificaciones: dividir cuenta, cobro en dos pasos con palabra familiar, bóveda y salidas de retiro, máquina del
 tiempo, cancelación parcial, sobre entre varios con reembolso proporcional, vencimientos, lectura sin lock, chat y verificador,
 y el cuadre contable al centavo (Σ asientos == saldo en cada bolsillo).
 
@@ -89,15 +93,19 @@ api/   FastAPI + SQLAlchemy 2 (psycopg 3) + PostgreSQL — sirve también web/ e
   models.py  13 tablas     rates.py  tasas, cotizaciones congeladas, medios     logica.py  reloj, sobres, reparto, reembolsos
   auth.py    OTP y sesiones (15 min)   asistente.py  preguntas y verificador     main.py    endpoints de producto y /demo/*
   seed.py    auto-migración, actores y pagos anteriores
-web/   HTML/CSS/JS puro: index.html + simulador.js (escenario), sim-belo.js (app Belo), sim-tours.js (laboratorio y recorridos),
-       aportar.* (/a/{token}), reclamar.* (/s/{token}), common.js (HTTP, formato, banderas, QR)
+  salas.py   selector de salas (/entrar) y presencia   limites.py  límites del asistente (por IP y presupuesto de Claude)
+web/   HTML/CSS/JS puro: landing.html (/), index.html + simulador.js (escenario), sim-belo.js (app Belo),
+       sim-tours.js (laboratorio y recorridos), sala.js (latido de presencia), aportar.* (/a/{token}), reclamar.* (/s/{token}),
+       common.js (HTTP, formato, banderas, QR)
+deploy/  setup_vps.sh, configurar_nginx.sh / configurar_caddy.sh, deploy.sh, servicio systemd enbelope@.service
 tests/e2e_flujos.py
 ```
 
 - **Reloj virtual:** nada usa `datetime.now()` fuera de `logica.ahora(db)` (hora real + `reloj_offset_segundos`).
 - **Lectura sin lock:** `GET /sobres/{token}` solo bloquea si el reloj movió algo.
 - **Contabilidad cerrada:** cada cambio de saldo deja un asiento en `movimientos`; cada sobre expone su `cuadre`.
-- **Estados:** sobre `FONDEANDO → ACTIVO | LIQUIDADO | DEVUELTO_TOTAL`, cuota `PROGRAMADO → LIBERADO | DEVUELTO`.
+- **Estados:** sobre `CREADO → FONDEANDO | ACTIVO`, `FONDEANDO → ACTIVO | LIQUIDADO | DEVUELTO_TOTAL`,
+  `ACTIVO → FINALIZADO | DEVUELTO_TOTAL`; cuota `PROGRAMADO → LIBERADO | DEVUELTO`.
 
 ## Endpoints principales
 
@@ -110,7 +118,8 @@ tests/e2e_flujos.py
 | POST | `/sobres/{token}/otp`, `/verificar`, GET/POST `/identidad` | Cobro en dos pasos (con palabra familiar si hay riesgo) |
 | POST | `/sobres/{token}/retirar`, `/abrir-cuenta-belo`, `/recordatorios` | Retiros parciales y cuenta gratis |
 | POST | `/asistente/preguntar`, `/asistente/estafa` | «Pregúntale a Belo» y verificador |
-| GET/POST | `/demo/estado`, `/demo/avanzar-tiempo`, `/demo/compartir`, `/demo/chat`, `/demo/leer`, `/demo/reset` | Orquestación del simulador (solo demo) |
+| GET/POST | `/demo/estado`, `/demo/avanzar-tiempo`, `/demo/compartir`, `/demo/chat`, `/demo/leer`, `/demo/mensajes/{id}/leer`, `/demo/reset`, `/demo/red` | Orquestación del simulador (solo demo) |
+| GET/POST | `/entrar` · `/demo/presencia`, `/demo/ocupacion` | Selector de salas y latido de presencia |
 
 ## Despliegue (VPS Ubuntu, 6 salas aisladas)
 
@@ -122,7 +131,7 @@ https://<dominio>/            landing (la sirve la sala 1)
 https://<dominio>/entrar      selector: elige una sala LIBRE, la reinicia al día 1 y redirige a https://salaN.<dominio>/demo
 https://salaN.<dominio>/demo  acceso directo a una sala (para el equipo; no pasa por el selector)
 
-Caddy (HTTPS automático) → uvicorn 127.0.0.1:8001…8006 (systemd enbelope@salaN, 1 worker) → PostgreSQL enbelope_1…6
+Nginx + Let's Encrypt → uvicorn 127.0.0.1:8001…8006 (systemd enbelope@salaN, 1 worker) → PostgreSQL enbelope_1…6
 ```
 
 **Selector de salas** (`api/salas.py`, `web/sala.js`): mientras la demo está abierta y visible, la página manda un latido a su
@@ -138,8 +147,10 @@ ambas ven un aviso con el botón «Ir a una sala libre». En local (sin `SALAS_T
 curl -fsSL https://raw.githubusercontent.com/da600vo/BeloHackaton/main/deploy/setup_vps.sh | bash -s -- auto 6
 ```
 
-`auto` usa `<ip>.sslip.io` (HTTPS gratis). Con dominio propio: registros DNS `A` para `@` y `*` → IP del VPS y luego
-`sudo bash /opt/enbelope/deploy/configurar_caddy.sh midominio.com`.
+`auto` usa `<ip>.sslip.io` (HTTPS gratis). Si el VPS ya tiene **Nginx** con otros sitios (nuestro caso: convive con otro
+proyecto), el script publica las salas con Nginx y certbot en un archivo propio (`zz-enbelope`) sin tocar los demás sitios; si
+no hay Nginx, usa Caddy. Con dominio propio: registros DNS `A` para `@` y `*` → IP del VPS y luego
+`sudo bash /opt/enbelope/deploy/configurar_nginx.sh midominio.com` (o `configurar_caddy.sh` si se usa Caddy).
 
 **Deploy automático:** cada push a `main` corre `.github/workflows/deploy.yml`, que entra por SSH con una llave que solo puede
 ejecutar `deploy/deploy.sh` (git pull, dependencias, reinicio y verificación de cada sala). Secrets del repo:

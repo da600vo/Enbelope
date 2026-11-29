@@ -111,3 +111,37 @@ tests/e2e_flujos.py
 | POST | `/sobres/{token}/retirar`, `/abrir-cuenta-belo`, `/recordatorios` | Retiros parciales y cuenta gratis |
 | POST | `/asistente/preguntar`, `/asistente/estafa` | «Pregúntale a Belo» y verificador |
 | GET/POST | `/demo/estado`, `/demo/avanzar-tiempo`, `/demo/compartir`, `/demo/chat`, `/demo/leer`, `/demo/reset` | Orquestación del simulador (solo demo) |
+
+## Despliegue (VPS Ubuntu, 4 salas aisladas)
+
+Cada **sala** es una copia completa de la demo con su propia base de datos, para que varios jurados la usen a la vez sin
+pisarse (un «+7 días» o «Reiniciar» en una sala no toca las demás). La sala 1 también responde en el dominio raíz.
+
+```
+https://<dominio>            → sala 1      https://sala2.<dominio> → sala 2 …
+Caddy (HTTPS automático) → uvicorn 127.0.0.1:8001…8004 (systemd enbelope@salaN, 1 worker) → PostgreSQL enbelope_1…4
+```
+
+**Instalación (una vez, como root en el VPS):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/da600vo/BeloHackaton/main/deploy/setup_vps.sh | bash -s -- auto 4
+```
+
+`auto` usa `<ip>.sslip.io` (HTTPS gratis). Con dominio propio: registros DNS `A` para `@` y `*` → IP del VPS y luego
+`sudo bash /opt/enbelope/deploy/configurar_caddy.sh midominio.com`.
+
+**Deploy automático:** cada push a `main` corre `.github/workflows/deploy.yml`, que entra por SSH con una llave que solo puede
+ejecutar `deploy/deploy.sh` (git pull, dependencias, reinicio y verificación de cada sala). Secrets del repo:
+`VPS_HOST` (IP) y `VPS_SSH_KEY` (`cat /etc/enbelope/gha_deploy` en el VPS).
+
+**Operación en el VPS:**
+
+| Qué | Comando |
+|---|---|
+| Clave de Claude y límites | `nano /etc/enbelope/comun.env` y luego `systemctl restart enbelope.target` |
+| Estado / logs | `systemctl status 'enbelope@*'` · `journalctl -u enbelope@sala2 -f` |
+| Deploy manual | `sudo -u enbelope bash /opt/enbelope/deploy/deploy.sh` |
+
+El asistente tiene límite por IP (30/min, 300/h) y un presupuesto de llamadas a Claude por sala (20/min, 800/día); al
+agotarse responde con las respuestas armadas, sin IA.

@@ -1,0 +1,6 @@
+# Agrupa todas las salas: `systemctl restart enbelope.target` las reinicia juntas.
+[Unit]
+Description=enbelope (todas las salas)
+
+[Install]
+WantedBy=multi-user.target

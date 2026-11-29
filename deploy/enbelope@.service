@@ -1,0 +1,24 @@
+# Una instancia ("sala") de enbelope. %i = sala1, sala2, ...
+# Cada sala tiene su propia base de datos y su propio puerto (ver /etc/enbelope/%i.env).
+[Unit]
+Description=enbelope demo (%i)
+After=network-online.target postgresql.service
+Wants=network-online.target
+PartOf=enbelope.target
+
+[Service]
+Type=simple
+User=enbelope
+Group=enbelope
+WorkingDirectory=/opt/enbelope
+EnvironmentFile=/etc/enbelope/comun.env
+EnvironmentFile=/etc/enbelope/%i.env
+# --workers 1 es obligatorio: cotizaciones congeladas, sesiones demo y límites viven en memoria.
+ExecStart=/opt/enbelope/.venv/bin/uvicorn api.main:app --host 127.0.0.1 --port ${PUERTO} --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=enbelope.target

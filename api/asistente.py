@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .limites import permitir_ia
+
 
 def _norm(t: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", (t or "").lower()) if unicodedata.category(c) != "Mn")
@@ -41,7 +43,7 @@ SISTEMA = (
 
 def _llm(user: str) -> str | None:
     clave = os.getenv("ANTHROPIC_API_KEY", "").strip()
-    if not clave:
+    if not clave or not permitir_ia():  # sin clave o presupuesto agotado: respuesta armada sin IA
         return None
     try:
         r = httpx.post(

@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from . import asistente, rates
+from . import asistente, limites, rates
 from .auth import (
     Contexto,
     _contexto,
@@ -781,7 +781,14 @@ class PreguntaIn(BaseModel):
     pregunta: str = Field(min_length=1, max_length=300)
 
 
-@app.post("/asistente/preguntar")
+def _limite_asistente(request: Request):
+    """Frena a una misma IP que llama demasiado al asistente (detrás de Caddy, uvicorn usa --proxy-headers)."""
+    ip = request.client.host if request.client else "?"
+    if not (limites.ASISTENTE_POR_IP_MIN.permitir(ip) and limites.ASISTENTE_POR_IP_HORA.permitir(ip)):
+        raise HTTPException(429, "Hiciste muchas preguntas seguidas. Espera un minuto y vuelve a intentar.")
+
+
+@app.post("/asistente/preguntar", dependencies=[Depends(_limite_asistente)])
 def preguntar(body: PreguntaIn, ctx: Contexto | None = Depends(contexto_opcional), db: Session = Depends(get_db)):
     sobre = _sobre_reclamo(db, body.token, lock=False)
     c = _receptor_del_sobre(ctx, sobre)
@@ -803,7 +810,7 @@ class TextoIn(BaseModel):
     texto: str = Field(min_length=1, max_length=1000)
 
 
-@app.post("/asistente/estafa")
+@app.post("/asistente/estafa", dependencies=[Depends(_limite_asistente)])
 def verificar_estafa(body: TextoIn):
     return asistente.verificar_mensaje(body.texto)
 

@@ -1,0 +1,5 @@
+# Los scripts del servidor deben tener finales de línea Unix aunque se editen en Windows.
+*.sh text eol=lf
+*.service text eol=lf
+*.target text eol=lf
+*.yml text eol=lf

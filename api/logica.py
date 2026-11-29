@@ -880,13 +880,16 @@ def cancelar_sobre(db: Session, sobre: Sobre, t: datetime) -> dict:
 
 
 def opciones_retiro(receptor: Usuario) -> list[str]:
-    """Quien no tiene cuenta Belo solo puede sacar en efectivo; con cuenta, todas las salidas que le sirven."""
-    if not receptor.tiene_cuenta_belo:
-        return ["EFECTIVO_CORRESPONSAL"]
+    """Salidas que ve quien recibe, desde el primer momento.
+
+    - Efectivo en corresponsal: siempre.
+    - Llave Bre-B (Colombia) / Pix (Brasil): si la persona ya usa ese medio o tiene cuenta Belo.
+    - $belotag: siempre se muestra; si aún no tiene cuenta Belo, al elegirla la abre con un toque (abrir-cuenta-belo).
+    """
     ops = []
-    if receptor.moneda_local == "COP":
+    if receptor.moneda_local == "COP" and (receptor.tiene_cuenta_belo or receptor.riel_preferido == "BRE_B"):
         ops.append("LLAVE_BRE_B")
-    if receptor.moneda_local == "BRL":
+    if receptor.moneda_local == "BRL" and (receptor.tiene_cuenta_belo or receptor.riel_preferido == "PIX"):
         ops.append("PIX")
     return ops + ["EFECTIVO_CORRESPONSAL", "A_MI_BELOTAG"]
 
@@ -900,6 +903,8 @@ def retirar_de_boveda(
         raise ErrorNegocio("El monto debe ser mayor a 0", 422)
     if riel not in opciones_retiro(receptor):
         raise ErrorNegocio("Esa opción no está disponible para ti", 409)
+    if riel == "A_MI_BELOTAG" and not receptor.tiene_cuenta_belo:
+        raise ErrorNegocio("Primero abre tu cuenta Belo (es gratis y toma un toque)", 409)
     if monto_usd > sobre.saldo_boveda_usd:
         raise ErrorNegocio(f"En tu sobre tienes {fmt_usd(sobre.saldo_boveda_usd)} guardados", 409)
     cot = rates.cotizar_retiro(riel, monto_usd, tasa)

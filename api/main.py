@@ -11,7 +11,7 @@ Producto:
     POST /sobres/{token}/cerrar | /cancelar         cerrar el fondo antes de la meta / cancelar y devolver a quien aportó
     POST /sobres/{token}/otp | /verificar           paso 1 del cobro: código al celular fijado (+ palabra familiar si hay riesgo)
     GET|POST /sobres/{token}/identidad              paso 2 del cobro: confirmar quién eres (15 min de sesión)
-    POST /sobres/{token}/retirar | /abrir-cuenta-belo  retiros parciales; sin banco solo efectivo
+    POST /sobres/{token}/retirar | /abrir-cuenta-belo  retiros parciales; $belotag abre la cuenta con un toque
     POST /asistente/preguntar | /estafa             explicaciones en lenguaje simple y verificador de mensajes
 Orquestación del simulador (DEMO_MODE): /demo/estado, /demo/avanzar-tiempo, /demo/compartir, /demo/chat, /demo/leer, /demo/reset, /demo/red.
 """
@@ -743,7 +743,7 @@ def retirar(token: str, body: RetiroIn, ctx: Contexto | None = Depends(contexto_
 
 @app.post("/sobres/{token}/abrir-cuenta-belo")
 def abrir_cuenta_belo(token: str, ctx: Contexto | None = Depends(contexto_opcional), db: Session = Depends(get_db)):
-    """Sin banco solo se puede sacar en efectivo; con una cuenta Belo gratis aparecen las demás salidas."""
+    """Abre la cuenta Belo gratis de quien recibe (habilita sacar a su $belotag y, en Colombia, a Bre-B)."""
     sobre = _sobre_reclamo(db, token, lock=True)
     c = _receptor_del_sobre(ctx, sobre)
     receptor = bloquear_usuario(db, c.usuario.id)

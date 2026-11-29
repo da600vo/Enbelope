@@ -218,7 +218,7 @@ class E2E:
         r = self.req("POST", f"/sobres/{tok}/identidad", token=tk, json={**body, "documento": pre["documento"]})
         s = r["sobre"]
         assert not s["protegido"] and s["es_receptor"] and dec(s["total_recaudado_usd"]) == D("100.00") and s["abierto"]
-        assert s["opciones_retiro"] == ["EFECTIVO_CORRESPONSAL"] and dec(r["usuario"]["saldo_usd"]) == 0 and not r["usuario"]["tiene_cuenta_belo"]
+        assert s["opciones_retiro"] == ["EFECTIVO_CORRESPONSAL", "A_MI_BELOTAG"] and dec(r["usuario"]["saldo_usd"]) == 0 and not r["usuario"]["tiene_cuenta_belo"]
         assert any("abrió" in m["texto"] for m in self.mensajes("carlos", "BELO_PUSH"))
         info = self.req("GET", "/destinatarios/consultar", token=self.tk_carlos, params={"telefono": "+573105550199"})
         assert info["reclamos_previos"] == 1 and not info["primer_envio"] and info["limite_usd"] == 10000
@@ -236,7 +236,7 @@ class E2E:
         assert dec(r["sobre"]["boveda"]["saldo_boveda_usd"]) == D("20.00")
         assert not any("retir" in m["texto"].lower() or "usó" in m["texto"] for m in self.mensajes("carlos", "BELO_PUSH")), "Al remitente no se le avisa cómo se gasta"
         assert any(r["retiro"]["pin_efectivo"] in m["texto"] for m in self.mensajes("gladys", "BANCO_PUSH"))
-        self.ok("Sin banco, la única salida es efectivo: $5 → PIN y 20.542,50 COP; las demás salidas no existen para ella; Carlos no recibe aviso")
+        self.ok("Sin banco: efectivo ($5 → PIN y 20.542,50 COP); Bre-B y Pix no aplican y $belotag pide abrir la cuenta; Carlos no recibe aviso")
 
         a = self.req("POST", "/asistente/preguntar", token=tk, json={"token": tok, "pregunta": "¿Qué son los dólares digitales?"})
         assert "dólares digitales" in a["respuesta"] and not a["usa_ia"]

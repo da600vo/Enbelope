@@ -241,7 +241,7 @@ const TOURS = {
           await espera(900); await clickEn("gladys", "#btn-verificar", 1800); } },
       { sel: "#tel-der", titulo: "Confirma quién es", texto: "Sus datos ya están verificados; los revisa, marca que no es un robot y confirma. Recién ahí ve cuánto le enviaron.", antes: async () => {
           await clickEn("gladys", "#captcha-check", 600); await clickEn("gladys", "#btn-identidad", 2200); } },
-      { sel: "#tel-der", titulo: "Sin banco, solo efectivo", texto: "Como no tiene cuenta, la única salida es retirar en efectivo en un corresponsal. Belo le sugiere abrir una cuenta gratis.", antes: async () => {
+      { sel: "#tel-der", titulo: "Sin banco: efectivo o $belotag", texto: "Sin banco ni cuenta puede retirar en efectivo en un corresponsal, o dejar sus dólares en un $belotag. Belo le sugiere abrir una cuenta gratis.", antes: async () => {
           await clickEn("gladys", "[data-salida=EFECTIVO_CORRESPONSAL]", 1200); } },
       { sel: "#tel-der", titulo: "Abre su cuenta Belo", texto: "Con un toque, gratis. Ahora también puede sacar a una llave Bre-B.", antes: async () => {
           await clickEn("gladys", "#btn-abrir-belo", 2200); await espera(600); } },

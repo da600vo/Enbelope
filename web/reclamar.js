@@ -178,13 +178,17 @@ function htmlRetiro() {
     const o = SALIDAS[k];
     return `<button type="button" class="opcion-riel ${sel === k ? "activo" : ""}" data-salida="${k}">${marcaRiel(o.marca)}<span><b>${o.nombre}</b><small>${o.sub}</small></span></button>`;
   }).join("");
-  const sugerencia = sel === "EFECTIVO_CORRESPONSAL" && !R.yo?.tiene_cuenta_belo
+  const necesitaCuenta = sel === "A_MI_BELOTAG" && !R.yo?.tiene_cuenta_belo;
+  const sugerencia = necesitaCuenta
+    ? `<div class="sugerencia"><b>Crea tu $belotag, gratis</b><div class="chico">Para dejar tus dólares en tu propia cuenta Belo, ábrela con un toque. No cuesta nada y no tienes que descargar nada.</div>
+        <button type="button" class="btn bloque" id="btn-abrir-belo" style="margin-top:10px">Crear mi cuenta Belo</button></div>`
+    : sel === "EFECTIVO_CORRESPONSAL" && !R.yo?.tiene_cuenta_belo
     ? `<div class="sugerencia"><b>Abre tu cuenta Belo, gratis</b><div class="chico">Con una cuenta puedes sacar a tu llave Bre-B sin comisión y guardar tus dólares donde quieras. No cuesta nada y toma un toque.</div>
         <button type="button" class="btn bloque" id="btn-abrir-belo" style="margin-top:10px">Abrir mi cuenta Belo</button></div>` : "";
-  const cuenta = sel ? htmlRetiroDetalle(sel) : "";
+  const cuenta = sel && !necesitaCuenta ? htmlRetiroDetalle(sel) : "";
   return `<div class="tarjeta">
     <h3>Sacar plata</h3>
-    <div class="chico" style="color:var(--t-muted);margin-bottom:8px">${R.yo?.tiene_cuenta_belo ? "Elige a dónde quieres sacarla." : "Sin cuenta Belo, la única forma de sacarla es en efectivo."}</div>
+    <div class="chico" style="color:var(--t-muted);margin-bottom:8px">Elige a dónde quieres sacarla.</div>
     <div class="opciones-riel">${filas}</div>
     ${sugerencia}${cuenta}
   </div>`;
@@ -312,12 +316,14 @@ async function sacar() {
 }
 
 async function abrirCuenta() {
+  const seguirConBelotag = R.salida === "A_MI_BELOTAG"; // eligió $belotag sin cuenta: al abrirla sigue directo al retiro
   await accion(async () => {
     const r = await api(`/sobres/${TOKEN}/abrir-cuenta-belo`, { method: "POST", token: R.tok });
-    R.sobre = r.sobre; R.yo = r.usuario; R.salida = null; R.cot = null; R.confirmando = false;
+    R.sobre = r.sobre; R.yo = r.usuario; R.salida = seguirConBelotag ? "A_MI_BELOTAG" : null; R.cot = null; R.confirmando = false;
     toast(`Listo, tu cuenta Belo es ${r.belotag}`, "ok");
     avisarSimulador("cuenta-belo", { belotag: r.belotag });
   });
+  if (seguirConBelotag && R.yo?.tiene_cuenta_belo) cotizarRetiro();
 }
 
 async function preguntar(texto) {
@@ -341,7 +347,10 @@ function conectar() {
   on("btn-confirmar-sacar", sacar);
   on("btn-otro-retiro", () => { R.recibo = null; R.salida = null; pintar(); });
   on("btn-escuchar", () => hablar(R.ayuda?.respuesta || ""));
-  raiz.querySelectorAll("[data-salida]").forEach((b) => (b.onclick = () => { R.salida = b.dataset.salida; R.cot = null; R.confirmando = false; R.error = ""; pintar(); cotizarRetiro(); }));
+  raiz.querySelectorAll("[data-salida]").forEach((b) => (b.onclick = () => {
+    R.salida = b.dataset.salida; R.cot = null; R.confirmando = false; R.error = ""; pintar();
+    if (!(R.salida === "A_MI_BELOTAG" && !R.yo?.tiene_cuenta_belo)) cotizarRetiro(); // sin cuenta: primero se abre
+  }));
   raiz.querySelectorAll("[data-pregunta]").forEach((b) => (b.onclick = () => preguntar(b.dataset.pregunta)));
   const fa = document.getElementById("form-ayuda");
   if (fa) fa.onsubmit = (ev) => { ev.preventDefault(); preguntar(document.getElementById("ayuda-libre").value); };

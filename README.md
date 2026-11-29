@@ -14,8 +14,8 @@ nunca tuvo banco.
 - **Cobro seguro.** Paso 1: código SMS solo al celular fijado por quien envía; si algo se ve raro (≥ 2 códigos o 1 intento fallido)
   se pide además la **palabra de la familia**. Paso 2: confirmar identidad contra el documento declarado. Recién ahí se ven los
   montos. Sesiones de 15 minutos. Primer envío a un número nuevo: tope de $200 (sube cuando lo abren).
-- **Sin banco.** Quien no tiene cuenta solo puede sacar en **efectivo**; al elegirlo Belo le sugiere abrir una cuenta gratis,
-  que habilita Bre-B/Pix/$belotag.
+- **Elige cómo cobrar.** Desde el primer momento quien recibe ve sus salidas: **efectivo** siempre, **Bre-B** (Colombia) o
+  **Pix** (Brasil) si ya usa ese medio, y **$belotag**; si aún no tiene cuenta Belo, al elegirla la abre gratis con un toque.
 - **Lenguaje simple.** Cada pago se explica («Vas a pagar 48.000 COP. Llegan como 12 dólares digitales…», con lectura en voz alta),
   «Pregúntale a Belo» responde con los datos del sobre y «Verificar este mensaje» detecta estafas conocidas.
 - **Precios reales.** Tasas de la API pública de Belo (bid/ask, caché y respaldo). Cada pago o retiro **congela el precio 15

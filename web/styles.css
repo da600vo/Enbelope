@@ -600,7 +600,7 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 /* ───── Enviar sobre grande ───── */
 .accion-grande { margin: 14px 14px 0; width: calc(100% - 28px); text-align: left; border: 0; border-radius: 22px; padding: 22px 20px; background: var(--menta); color: #0b0b0b; display: flex; align-items: center; gap: 16px; }
 .accion-grande:hover { filter: brightness(1.05); }
-.accion-grande .acc-ico { width: 54px; height: 54px; margin: 0; background: #0b0b0b; color: var(--menta); }
+.accion-grande .acc-ico { width: 54px; height: 54px; flex: none; aspect-ratio: 1; margin: 0; background: #0b0b0b; color: var(--menta); }
 .accion-grande .acc-ico .ico { width: 28px; height: 28px; }
 .accion-grande b { display: block; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
 .accion-grande span.sub { display: block; font-size: 13.5px; opacity: .8; margin-top: 2px; line-height: 1.35; }

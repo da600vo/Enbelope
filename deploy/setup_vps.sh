@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Instalación inicial del VPS (Ubuntu). Se corre UNA vez como root; es seguro volver a correrlo.
 #
-#   curl -fsSL https://raw.githubusercontent.com/da600vo/BeloHackaton/main/deploy/setup_vps.sh | bash -s -- auto 4
+#   curl -fsSL https://raw.githubusercontent.com/da600vo/BeloHackaton/main/deploy/setup_vps.sh | bash -s -- auto 6
 #
-# Argumentos: <dominio|auto> [salas=4]. "auto" = <ip>.sslip.io (HTTPS gratis sin comprar dominio).
+# Argumentos: <dominio|auto> [salas=6]. "auto" = <ip>.sslip.io (HTTPS gratis sin comprar dominio).
 # Deja: PostgreSQL con una base por sala, la app en /opt/enbelope corriendo como servicio, Caddy con HTTPS,
 # y una llave SSH (solo-deploy) para GitHub Actions.
 set -euo pipefail
 
 DOMINIO="${1:-auto}"
-N="${2:-4}"
+N="${2:-6}"
 REPO="https://github.com/da600vo/BeloHackaton.git"
 APP=/opt/enbelope
 ETC=/etc/enbelope
@@ -54,6 +54,14 @@ DATABASE_URL=postgresql://enbelope:$PW@127.0.0.1:5432/enbelope_$i
 PUERTO=$((8000 + i))
 EOF
 done
+# Si antes había más salas, se apagan las sobrantes (sus bases quedan, por si se vuelven a usar).
+for env in "$ETC"/sala*.env; do
+  i="$(basename "$env" .env)"; i="${i#sala}"
+  if [ "$i" -gt "$N" ]; then
+    systemctl disable --now -q "enbelope@sala$i" 2>/dev/null || true
+    rm -f "$env"
+  fi
+done
 
 echo "━━ 4/7 Configuración común"
 if [ ! -f "$ETC/comun.env" ]; then
@@ -66,10 +74,17 @@ ANTHROPIC_API_KEY=
 # Límites del asistente (por sala). Por IP es generoso: en el evento muchos comparten el mismo wifi.
 ASISTENTE_POR_IP_MIN=30
 ASISTENTE_POR_IP_HORA=300
-IA_MAX_POR_MINUTO=20
-IA_MAX_POR_DIA=800
 EOF
 fi
+# Valores que dependen del número de salas: se reescriben en cada corrida (la clave de Claude no se toca).
+poner() { if grep -q "^$1=" "$ETC/comun.env"; then sed -i "s|^$1=.*|$1=$2|" "$ETC/comun.env"; else echo "$1=$2" >> "$ETC/comun.env"; fi; }
+poner SALAS_TOTAL "$N"
+poner SALAS_PUERTO_BASE 8000
+poner DB_POOL_SIZE 3
+poner DB_MAX_OVERFLOW 5
+# Presupuesto de Claude por sala: ~20/min y ~900/día en total, repartido entre las salas.
+poner IA_MAX_POR_MINUTO "$(( (20 + N - 1) / N ))"
+poner IA_MAX_POR_DIA "$(( 900 / N ))"
 chown -R root:enbelope "$ETC"
 chmod 750 "$ETC"
 chmod 640 "$ETC"/*

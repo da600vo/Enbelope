@@ -25,13 +25,13 @@ from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from . import asistente, limites, rates
+from . import asistente, limites, rates, salas
 from .auth import (
     Contexto,
     _contexto,
@@ -124,6 +124,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Belo sin Fronteras API", version="2.0.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+app.include_router(salas.router)  # /entrar (selector de salas) y presencia por sala
 
 
 @app.exception_handler(ErrorNegocio)
@@ -1045,7 +1046,10 @@ def pagina_inicio():
 
 
 @app.get("/demo", include_in_schema=False)
-def pagina_demo():
+def pagina_demo(request: Request):
+    # En el dominio raíz del VPS, la demo se entra por el selector de salas (cada visitante tiene la suya).
+    if salas.es_selector(request):
+        return RedirectResponse("/entrar", status_code=303)
     return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 

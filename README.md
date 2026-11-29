@@ -112,20 +112,30 @@ tests/e2e_flujos.py
 | POST | `/asistente/preguntar`, `/asistente/estafa` | «Pregúntale a Belo» y verificador |
 | GET/POST | `/demo/estado`, `/demo/avanzar-tiempo`, `/demo/compartir`, `/demo/chat`, `/demo/leer`, `/demo/reset` | Orquestación del simulador (solo demo) |
 
-## Despliegue (VPS Ubuntu, 4 salas aisladas)
+## Despliegue (VPS Ubuntu, 6 salas aisladas)
 
 Cada **sala** es una copia completa de la demo con su propia base de datos, para que varios jurados la usen a la vez sin
-pisarse (un «+7 días» o «Reiniciar» en una sala no toca las demás). La sala 1 también responde en el dominio raíz.
+pisarse (un «+7 días» o «Reiniciar» en una sala no toca las demás).
 
 ```
-https://<dominio>            → sala 1      https://sala2.<dominio> → sala 2 …
-Caddy (HTTPS automático) → uvicorn 127.0.0.1:8001…8004 (systemd enbelope@salaN, 1 worker) → PostgreSQL enbelope_1…4
+https://<dominio>/            landing (la sirve la sala 1)
+https://<dominio>/entrar      selector: elige una sala LIBRE, la reinicia al día 1 y redirige a https://salaN.<dominio>/demo
+https://salaN.<dominio>/demo  acceso directo a una sala (para el equipo; no pasa por el selector)
+
+Caddy (HTTPS automático) → uvicorn 127.0.0.1:8001…8006 (systemd enbelope@salaN, 1 worker) → PostgreSQL enbelope_1…6
 ```
+
+**Selector de salas** (`api/salas.py`, `web/sala.js`): mientras la demo está abierta y visible, la página manda un latido a su
+sala cada 20 s. Una sala con un latido de otra persona en los últimos 2 min está **ocupada**. «Probar demo» lleva a
+`/entrar`, que reserva por 2 min la sala libre que lleva más tiempo sin uso, la reinicia y redirige. Una cookie recuerda la
+sala de cada visitante para que vuelva a la suya sin perder lo hecho. Si las 6 están ocupadas, una página reintenta cada
+10 s y ofrece «Entrar igual» (la menos activa, sin reiniciar). Si dos personas coinciden en una sala por un link directo,
+ambas ven un aviso con el botón «Ir a una sala libre». En local (sin `SALAS_TOTAL`), `/entrar` lleva directo a `/demo`.
 
 **Instalación (una vez, como root en el VPS):**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/da600vo/BeloHackaton/main/deploy/setup_vps.sh | bash -s -- auto 4
+curl -fsSL https://raw.githubusercontent.com/da600vo/BeloHackaton/main/deploy/setup_vps.sh | bash -s -- auto 6
 ```
 
 `auto` usa `<ip>.sslip.io` (HTTPS gratis). Con dominio propio: registros DNS `A` para `@` y `*` → IP del VPS y luego
@@ -143,5 +153,6 @@ ejecutar `deploy/deploy.sh` (git pull, dependencias, reinicio y verificación de
 | Estado / logs | `systemctl status 'enbelope@*'` · `journalctl -u enbelope@sala2 -f` |
 | Deploy manual | `sudo -u enbelope bash /opt/enbelope/deploy/deploy.sh` |
 
-El asistente tiene límite por IP (30/min, 300/h) y un presupuesto de llamadas a Claude por sala (20/min, 800/día); al
-agotarse responde con las respuestas armadas, sin IA.
+El asistente tiene límite por IP (30/min, 300/h) y un presupuesto de llamadas a Claude repartido entre las salas (~20/min y
+~900/día en total); al agotarse responde con las respuestas armadas, sin IA. Cada sala usa un pool chico de conexiones
+(3 + 5) para no pasar el máximo de 100 de PostgreSQL.
